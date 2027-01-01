@@ -42,6 +42,7 @@ public class CallsScreenTest {
     private FakeHedy server;
     private Application app;
     private Relay relay;
+    private int hungUp;
 
     @Before
     public void setUp() throws Exception {
@@ -65,7 +66,7 @@ public class CallsScreenTest {
     }
 
     /** The helper, as far as the screen can tell: it answers. */
-    private static ICallShell helper() {
+    private ICallShell helper() {
         return new ICallShell.Stub() {
             @Override
             public String prepare() {
@@ -82,7 +83,8 @@ public class CallsScreenTest {
             }
 
             @Override
-            public void hush() {
+            public void hangUp() {
+                hungUp++;
             }
 
             @Override
@@ -183,6 +185,35 @@ public class CallsScreenTest {
 
         desk.setOn(false);
         assertEquals(CallDesk.OFF, desk.state());
+    }
+
+    /** This app starts again, `ago` after another device was last seen in a call, with Android in a call or not. */
+    private void startsAgain(long ago, boolean inCall) throws Exception {
+        relay.prefs.setCarriedAt(ago < 0 ? 0 : System.currentTimeMillis() - ago);
+        ReflectionHelpers.setStaticField(CallDesk.class, "instance", null);
+        shadowOf(app.getSystemService(android.telecom.TelecomManager.class)).setIsInCall(inCall);
+        relay.prefs.setCalls(true);
+        CallDesk desk = CallDesk.get(app);
+        ReflectionHelpers.setField(desk.helper, "shell", helper());
+        for (int i = 0; i < 2; i++) {
+            desk.setOn(true);
+            desk.exec.submit(() -> { }).get();
+        }
+    }
+
+    @Test
+    public void aCallThisAppLeftBehindIsEndedWhenItsBack() throws Exception {
+        shadowOf(app).grantPermissions(Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE);
+        startsAgain(20_000, true);
+        assertEquals("once", 1, hungUp);
+        assertEquals(0, relay.prefs.carriedAt());
+        startsAgain(-1, true);
+        assertEquals("somebody at the phone itself is talking", 1, hungUp);
+        startsAgain(20_000, false);
+        assertEquals("it ended by itself", 1, hungUp);
+        startsAgain(3600_000, true);
+        assertEquals("another one by now", 1, hungUp);
+        assertEquals(0, relay.prefs.carriedAt());
     }
 
     @Test

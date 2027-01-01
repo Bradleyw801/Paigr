@@ -29,6 +29,8 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Calls on this phone, put together: the Switchboard decides, Android's calls come from HomeCalls, their sound from the
@@ -66,6 +68,9 @@ final class CallDesk implements Switchboard.Line, CallAir.Book {
     private String wanted = "";
     private volatile boolean allowed = true;
     private final Awake awake;
+    /** When a device was last in a call as this app stopped, if it was: that call may still be on (endLeftOver). */
+    private volatile long leftAt;
+    private ScheduledFuture<?> marking;
     /** The Calls screen's test: the next call is answered here and played back to whoever calls. */
     private volatile boolean echoNext;
     private volatile Runnable watcher;
@@ -73,6 +78,7 @@ final class CallDesk implements Switchboard.Line, CallAir.Book {
     private CallDesk(Context context) {
         this.context = context;
         this.prefs = Relay.get(context).prefs;
+        leftAt = prefs.carriedAt();
         awake = new Awake(context);
         helper = new CallHelper(context, this::changed);
         sound = new CallSound(exec, helper, new CallSound.Memory() {
@@ -166,6 +172,47 @@ final class CallDesk implements Switchboard.Line, CallAir.Book {
             exec.note("calls " + s);
             Relay.get(context).checkIn();   // the devices hear of it now
         }
+        if (leftAt != 0 && CallHelper.READY.equals(helper.state())) endLeftOver();
+    }
+
+    /** How often a call's being on is written down, and how old that may be for the call to be the same one still. */
+    private static final long MARK_SECONDS = 30, LEFT_MS = 150_000;
+
+    /** Another device is in a call, or none is: kept where the next start of this app finds it. */
+    private void mark() {
+        if (board.ownerLeg() != null && !ids.isEmpty()) {
+            prefs.setCarriedAt(System.currentTimeMillis());
+            if (marking == null) marking = exec.scheduleWithFixedDelay(this::mark, MARK_SECONDS, MARK_SECONDS, TimeUnit.SECONDS);
+        } else {
+            if (marking != null) marking.cancel(false);
+            marking = null;
+            prefs.setCarriedAt(0);
+        }
+    }
+
+    /**
+     * This app stopped with a device in a call: an update, or a crash. The call went on without the two of them, and
+     * whoever is at the other end talks to nobody. It ends now that there's a helper to end it.
+     */
+    private void endLeftOver() {
+        long age = System.currentTimeMillis() - leftAt;
+        leftAt = 0;
+        exec.execute(() -> {
+            if (board.ownerLeg() != null) return;   // a device is in one already, and that one is looked after
+            prefs.setCarriedAt(0);
+            if (age < 0 || age > LEFT_MS || !inCall()) return;
+            exec.note("hung up a call left from before this app started");
+            helper.hangUp();
+        });
+    }
+
+    private boolean inCall() {
+        TelecomManager t = context.getSystemService(TelecomManager.class);
+        try {
+            return t != null && t.isInCall();
+        } catch (SecurityException e) {
+            return false;
+        }
     }
 
     private volatile String saidState = "";
@@ -204,6 +251,7 @@ final class CallDesk implements Switchboard.Line, CallAir.Book {
             }
             if (!state.equals(told.put(id, state))) exec.note((out ? "outgoing " : "incoming ") + state + (board.ownerLeg() != null ? ", with a device" : ""));
             board.line(id, state, out, number, name, simOf(sim));
+            mark();
             if ("active".equals(state) && board.ownerLeg() != null) {
                 HomeCalls h = HomeCalls.now();
                 if (h != null) h.keepQuiet();
@@ -220,6 +268,7 @@ final class CallDesk implements Switchboard.Line, CallAir.Book {
             exec.note("over, " + why + (sound.problem.isEmpty() ? "" : ", sound " + sound.problem));
             if (id.equals(echo)) stopEcho();
             else board.over(id, why);
+            mark();
             if (ids.isEmpty()) awake.on(false);
         });
     }

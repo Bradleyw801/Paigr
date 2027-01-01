@@ -12,6 +12,8 @@ import android.telecom.PhoneAccount;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
 import android.util.Log;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
 
 import com.textrelay.calls.Wire;
 
@@ -55,6 +57,22 @@ final class PhoneApp {
     /** Whether this system has such a thing at all. */
     boolean possible() {
         return telecom() != null && calls.app.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY);
+    }
+
+    /** For tests: whether the phone they run on has a hang-up key. */
+    static Boolean hangUpKeyForTests;
+
+    /**
+     * Whether this phone has a hang-up key of its own. Android keeps that key from every app: it ends the Phone app's
+     * calls, and during anyone else's it only puts the phone to sleep.
+     */
+    static boolean hangUpKey() {
+        if (hangUpKeyForTests != null) return hangUpKeyForTests;
+        try {
+            return KeyCharacterMap.deviceHasKey(KeyEvent.KEYCODE_ENDCALL);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** What Android wants asked before Paigr may look at its own account, or start a call in the Phone app. */
@@ -116,7 +134,8 @@ final class PhoneApp {
     }
 
     String about() {
-        return !possible() ? "none" : !calls.prefs.phoneApp() ? "off" : !permitted() ? "not permitted" : enabled() ? "on" : "not turned on in Android";
+        return (!possible() ? "none" : !calls.prefs.phoneApp() ? "off" : !permitted() ? "not permitted" : enabled() ? "on" : "not turned on in Android")
+                + (hangUpKey() ? ", this phone has a hang-up key" : "");
     }
 
     // ------------------------------------------------------------------ calls, to the Phone app

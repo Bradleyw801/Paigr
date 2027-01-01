@@ -100,14 +100,15 @@ public final class CallShell extends ICallShell.Stub {
     }
 
     @Override
-    public void hush() {
+    public void hangUp() {
         try {
             IBinder telecom = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "telecom");
             Object service = Class.forName("com.android.internal.telecom.ITelecomService$Stub").getMethod("asInterface", IBinder.class).invoke(null, telecom);
-            service.getClass().getMethod("silenceRinger", String.class).invoke(service, ShellContext.PACKAGE);
+            if (Boolean.TRUE.equals(service.getClass().getMethod("endCall", String.class).invoke(service, ShellContext.PACKAGE))) return;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            Log.w(TAG, "it keeps ringing: " + e);
+            Log.w(TAG, "Android's own way to hang up didn't work: " + e);
         }
+        run("input", "keyevent", "KEYCODE_ENDCALL");
     }
 
     @Override

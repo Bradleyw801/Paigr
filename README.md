@@ -39,7 +39,8 @@ On the phone you carry, allow the microphone the first time Paigr asks. Calls ri
 the lock screen, and on every other phone or browser in your inbox. The first one you answer on has the call, and if you
 answer none of them it goes to voicemail like it always did. You get mute, hold, a keypad, a second call, merging, and a
 list of calls. If you'd rather have calls in the phone's own Phone app, with its answer and hang-up keys, that's a switch
-in Paigr's settings.
+in Paigr's settings. On a phone with a hang-up key Paigr suggests it, because Android gives that key to the Phone app and
+to no other.
 
 The sound goes straight between your two phones, encrypted end to end, or through a relay server that can't hear it.
 Emergency numbers never go through Paigr, because the relay phone isn't where you are: it sends you to the phone's own

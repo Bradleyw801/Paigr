@@ -226,6 +226,12 @@ final class Calls implements Handset.Air {
         exec.execute(handset::hangUp);
     }
 
+    /** The phone was put to sleep during a call, which here means the call is over (CallActivity.asleep). */
+    void hangUpAsleep() {
+        exec.note("put to sleep: hanging up");
+        hangUp();
+    }
+
     void end(String why) {
         exec.execute(() -> handset.leave(why));
     }

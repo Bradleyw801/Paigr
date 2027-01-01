@@ -22,8 +22,8 @@ interface ICallShell {
 
     void close() = 3;
 
-    /** Stops this phone ringing for the call that's coming in. */
-    void hush() = 4;
+    /** Ends the call this phone is in: one another device was having when Paigr Relay itself stopped. */
+    void hangUp() = 4;
 
     /** How the sound is doing, in figures: for the check on Paigr Relay's Calls screen. */
     String about() = 5;

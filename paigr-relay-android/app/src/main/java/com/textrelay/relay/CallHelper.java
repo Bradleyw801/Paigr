@@ -209,13 +209,14 @@ final class CallHelper implements CallSound.Helper {
         }
     }
 
-    void hush() {
+    /** Ends the call this phone is in, whichever app shows it. */
+    void hangUp() {
         ICallShell s = shell;
         if (s == null) return;
         try {
-            s.hush();
-        } catch (RemoteException ignored) {
-            // it keeps ringing here
+            s.hangUp();
+        } catch (RemoteException | RuntimeException e) {
+            Log.w("PaigrCalls", "the call goes on: " + e);
         }
     }
 

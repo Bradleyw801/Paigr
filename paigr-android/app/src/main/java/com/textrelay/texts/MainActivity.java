@@ -349,15 +349,28 @@ public class MainActivity extends Activity implements Inbox.Listener {
         requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, REQ_MIC);
     }
 
-    /** For calls in the phone's own Phone app: what Android wants asked first. */
-    void askPhone() {
-        requestPermissions(PhoneApp.PERMISSIONS, REQ_PHONE);
+    /** Calls in the phone's own Phone app from now on, or here again. On takes a permission, and a switch in Android's settings. */
+    void usePhoneApp(boolean on) {
+        PhoneApp p = Calls.get(this).phone;
+        p.setOn(on);
+        if (on && !p.permitted()) requestPermissions(PhoneApp.PERMISSIONS, REQ_PHONE);
+        else if (on && !p.enabled()) tryStart(PhoneApp.settings());
+        if (prefs.listens()) SyncService.start(this);   // so it may use the microphone for a call answered there
+    }
+
+    /** Android answered about the phone permissions the Phone app's calls need. */
+    private void phonePermission() {
+        PhoneApp p = Calls.get(this).phone;
+        if (!p.permitted()) {
+            p.setOn(false);
+            say("Without that, calls stay in Paigr.", 3_000);
+        } else if (!p.enabled()) tryStart(PhoneApp.settings());
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code == REQ_PHONE && settings != null) settings.phonePermission();
+        if (code == REQ_PHONE) phonePermission();
         if (top() != null && (code == REQ_MIC || code == REQ_PHONE)) top().shown();
     }
 

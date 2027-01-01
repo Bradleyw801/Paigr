@@ -33,7 +33,7 @@ final class CallsScreen extends Screen {
     private final LinearLayout header;
     private final Tabs tabs;
     private final LinearLayout banner;
-    private final TextView bannerText, bannerAction;
+    private final TextView bannerText, bannerLater, bannerAction;
     final ListView list;
     final FrameLayout dial;
     private final LinearLayout empty;
@@ -63,8 +63,14 @@ final class CallsScreen extends Screen {
         banner.setBackground(ui.rounded(Ui.blend(ui.surface, ui.warn, ui.dark ? 0.16f : 0.1f), 14));
         bannerText = ui.label("", 13.5f, Ui.BOLD, ui.text);
         banner.addView(bannerText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bannerLater = ui.textButton("Not now", ui.text2, v -> {
+            a.prefs.declinePhoneApp();
+            banner();
+        });
+        bannerLater.setPadding(ui.dp(8), ui.dp(8), ui.dp(4), ui.dp(8));
+        banner.addView(bannerLater);
         bannerAction = ui.textButton("Allow", ui.link, v -> { });
-        bannerAction.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
+        bannerAction.setPadding(ui.dp(8), ui.dp(8), ui.dp(10), ui.dp(8));
         banner.addView(bannerAction);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blp.setMargins(ui.dp(12), 0, ui.dp(12), ui.dp(6));
@@ -279,6 +285,7 @@ final class CallsScreen extends Screen {
         Calls calls = Calls.get(a);
         String say = "", act = "";
         Runnable then = null;
+        boolean later = false;
         NotificationsNeeded need = NotificationsNeeded.of(a, calls);
         if (a.prefs.tor()) say = "This phone connects through Tor, which can't carry calls.";
         else if (inbox.relay != null && !CallWords.problem(inbox.relay).isEmpty()) say = CallWords.problem(inbox.relay);
@@ -286,12 +293,25 @@ final class CallsScreen extends Screen {
             say = "Allow the microphone, so you can answer.";
             act = "Allow";
             then = () -> a.askMicrophone();
+        } else if (a.prefs.phoneApp() && calls.phone.permitted() && !calls.phone.enabled()) {
+            say = "One more step for calls in the Phone app: turn Paigr on in Android's list.";
+            act = "Open";
+            then = () -> a.tryStart(PhoneApp.settings());
+        } else if (!a.prefs.phoneApp() && calls.phone.possible() && PhoneApp.hangUpKey() && !a.prefs.phoneAppDeclined()) {
+            say = "This phone's hang-up key only works with calls in its Phone app.";
+            act = "Use it";
+            then = () -> {
+                a.usePhoneApp(true);
+                banner();
+            };
+            later = true;
         } else if (need != null) {
             say = need.say;
             act = need.act;
             then = need.then;
         }
         banner.setVisibility(say.isEmpty() ? View.GONE : View.VISIBLE);
+        bannerLater.setVisibility(later ? View.VISIBLE : View.GONE);
         bannerText.setText(say);
         bannerText.setPadding(0, ui.dp(4), ui.dp(8), ui.dp(4));
         bannerAction.setVisibility(then == null ? View.GONE : View.VISIBLE);

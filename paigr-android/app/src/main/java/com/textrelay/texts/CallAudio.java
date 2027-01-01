@@ -35,6 +35,8 @@ final class CallAudio {
     private int scoTries;
     private Route chosen, now = Route.EARPIECE;
     private String headsetName = "";
+    /** What there was the last time Android was asked. It can take its time while a call's sound is set up, so the screens read this. */
+    private List<Route> there;
 
     /** @param changed the routes there are, or the one in use, changed */
     CallAudio(Context context, Runnable changed) {
@@ -84,11 +86,17 @@ final class CallAudio {
 
     /** What there is, the quiet ones first. */
     List<Route> routes() {
+        if (there == null) look();
+        return there;
+    }
+
+    /** Asks Android what there is now. */
+    private List<AudioDeviceInfo> look() {
         List<Route> out = new ArrayList<>();
+        List<AudioDeviceInfo> all = new ArrayList<>();
         boolean ear = false, wired = false, blue = false;
         headsetName = "";
         if (audio != null) {
-            List<AudioDeviceInfo> all = new ArrayList<>();
             if (Build.VERSION.SDK_INT >= 31) all.addAll(audio.getAvailableCommunicationDevices());
             else java.util.Collections.addAll(all, audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS));
             for (AudioDeviceInfo d : all) {
@@ -105,7 +113,8 @@ final class CallAudio {
         if (wired) out.add(Route.HEADSET);
         else if (ear) out.add(Route.EARPIECE);
         out.add(Route.SPEAKER);
-        return out;
+        there = out;
+        return all;
     }
 
     private static Route routeOf(int type) {
@@ -145,11 +154,11 @@ final class CallAudio {
     /** The person's choice while it's there, else the first of what there is. */
     private void settle() {
         if (!on || audio == null) return;
-        List<Route> there = routes();
+        List<AudioDeviceInfo> all = look();
         if (chosen != null && !there.contains(chosen)) chosen = null;
         Route to = chosen != null ? chosen : there.get(0);
         try {
-            if (Build.VERSION.SDK_INT >= 31) device(to);
+            if (Build.VERSION.SDK_INT >= 31) device(to, all);
             else older(to);
         } catch (RuntimeException e) {
             Log.w(TAG, "the sound stays where it is: " + e);
@@ -158,9 +167,9 @@ final class CallAudio {
         changed.run();
     }
 
-    private void device(Route to) {
+    private void device(Route to, List<AudioDeviceInfo> all) {
         if (Build.VERSION.SDK_INT < 31) return;
-        for (AudioDeviceInfo d : audio.getAvailableCommunicationDevices()) {
+        for (AudioDeviceInfo d : all) {
             if (routeOf(d.getType()) != to) continue;
             if (audio.setCommunicationDevice(d)) return;
         }

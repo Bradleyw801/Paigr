@@ -333,28 +333,15 @@ final class SettingsScreen extends Screen {
         boolean on = a.prefs.phoneApp(), enabled = on && c.phone.enabled();
         phoneBox.setVisibility(used && c.phone.possible() ? View.VISIBLE : View.GONE);
         ui.select(phoneApp, on ? "on" : "off");
-        phoneSub.setText(!on ? "Calls ring in the Phone app instead of here, with this phone's own answer and hang-up keys, and the Phone app can call through Paigr."
+        phoneSub.setText(!on ? (PhoneApp.hangUpKey() ? "This phone's hang-up key only works with calls in its Phone app. Turn this on and calls ring there instead of here, and the Phone app can call through Paigr."
+                : "Calls ring in the Phone app instead of here, with this phone's own answer and hang-up keys, and the Phone app can call through Paigr.")
                 : enabled ? "Calls ring in the Phone app. To call from it, pick Paigr when it asks which account to use. After a restart, open Paigr once so it may use the microphone."
                 : "One more step: Android wants to hear it from you.");
         accountsRow.view.setVisibility(used && on && c.phone.permitted() && !enabled ? View.VISIBLE : View.GONE);
     }
 
     private void phoneApp(boolean on) {
-        PhoneApp p = Calls.get(a).phone;
-        p.setOn(on);
-        if (on && !p.permitted()) a.askPhone();
-        else if (on && !p.enabled()) a.tryStart(PhoneApp.settings());
-        if (a.prefs.listens()) SyncService.start(a);   // so it may use the microphone for a call answered there
-        calls();
-    }
-
-    /** Android answered about the phone permissions the Phone app's calls need. */
-    void phonePermission() {
-        PhoneApp p = Calls.get(a).phone;
-        if (!p.permitted()) {
-            p.setOn(false);
-            a.say("Without that, calls stay in Paigr.", 3_000);
-        } else if (!p.enabled()) a.tryStart(PhoneApp.settings());
+        a.usePhoneApp(on);
         calls();
     }
 

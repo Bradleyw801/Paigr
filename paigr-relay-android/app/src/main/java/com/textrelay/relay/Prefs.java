@@ -466,6 +466,17 @@ final class Prefs implements CallAir.Records {
         sp.edit().putInt("call_sound", way).putString("call_sound_on", String.valueOf(android.os.Build.FINGERPRINT)).apply();
     }
 
+    /** When another device was last known to be in a call through this phone; 0 when none is. */
+    long carriedAt() {
+        return sp.getLong("call_carried", 0);
+    }
+
+    void setCarriedAt(long at) {
+        if (at == 0 && !sp.contains("call_carried")) return;
+        if (at == 0) sp.edit().remove("call_carried").apply();
+        else sp.edit().putLong("call_carried", at).apply();
+    }
+
     /** Finished calls the inbox hasn't got yet, sealed, oldest first. */
     @Override
     public org.json.JSONArray callRecords() {

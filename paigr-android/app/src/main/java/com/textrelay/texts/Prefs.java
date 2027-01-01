@@ -302,6 +302,15 @@ final class Prefs {
         sp.edit().putBoolean("phone_app", on).apply();
     }
 
+    /** "Not now" when it was suggested for a phone with a hang-up key: Settings still has it. */
+    boolean phoneAppDeclined() {
+        return sp.getBoolean("phone_app_declined", false);
+    }
+
+    void declinePhoneApp() {
+        sp.edit().putBoolean("phone_app_declined", true).apply();
+    }
+
     /** Whether Android was asked for the microphone before: it asks twice and then never again. */
     boolean askedMicrophone() {
         return sp.getBoolean("asked_mic", false);

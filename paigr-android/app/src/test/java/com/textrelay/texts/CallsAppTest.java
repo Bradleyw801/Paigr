@@ -83,6 +83,7 @@ public class CallsAppTest {
     public void tearDown() {
         Inbox.resetForTests();
         MainActivity.androidIdForTests = null;
+        PhoneApp.hangUpKeyForTests = null;
         if (server != null) server.close();
     }
 
@@ -271,6 +272,89 @@ public class CallsAppTest {
         s.onBackPressed();
         assertEquals(Handset.Phase.RINGING, calls.state().phase);
         assertFalse(s.isFinishing());
+    }
+
+    /** The phone goes to sleep with the call screen up, a while after it came. */
+    private void sleeps(org.robolectric.android.controller.ActivityController<CallActivity> c, boolean sleeps) throws Exception {
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(3));
+        shadowOf(app.getSystemService(android.os.PowerManager.class)).turnScreenOn(!sleeps);
+        c.pause().stop();
+        settle();
+    }
+
+    @Test
+    public void aPhoneWithAHangUpKeyHangsUpWhenItsPutToSleep() throws Exception {
+        open();
+        Calls calls = Calls.get(app);
+        for (boolean key : new boolean[] { false, true }) {
+            PhoneApp.hangUpKeyForTests = key;
+            String call = Wire.newCall();
+            relaySays(call, Wire.obj("t", "ring", "num", "8015550177", "ts", System.currentTimeMillis()), true);
+            waitFor("the ring", () -> calls.state().phase == Handset.Phase.RINGING);
+            ShadowLooper.idleMainLooper();
+            org.robolectric.android.controller.ActivityController<CallActivity> c = Robolectric.buildActivity(CallActivity.class).setup();
+            sleeps(c, true);
+            assertEquals("asleep it still rings for whoever calls", Handset.Phase.RINGING, calls.state().phase);
+
+            shadowOf(app.getSystemService(android.os.PowerManager.class)).turnScreenOn(true);
+            c = Robolectric.buildActivity(CallActivity.class).setup();
+            calls.answer();
+            waitFor("answering", () -> calls.state().phase == Handset.Phase.ANSWERING);
+            settle();
+            int kept = c.get().getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+            assertEquals("dark by itself is never that key", key, kept != 0);
+            sleeps(c, false);
+            assertTrue("leaving the screen leaves the call", calls.state().inCall());
+            c = Robolectric.buildActivity(CallActivity.class).setup();
+            sleeps(c, true);
+            if (key) {
+                waitFor("the relay phone to hear of it", () -> relayHeard(call, "decline"));
+                assertFalse(calls.state().busy());
+            } else {
+                assertTrue("the power key only darkens the screen", calls.state().inCall());
+                calls.hangUp();
+                waitFor("the end", () -> !calls.state().busy());
+            }
+            shadowOf(app.getSystemService(android.os.PowerManager.class)).turnScreenOn(true);
+        }
+    }
+
+    @Test
+    public void aPhoneWithAHangUpKeyIsToldOfItsPhoneApp() throws Exception {
+        PhoneApp.hangUpKeyForTests = true;
+        shadowOf(app.getPackageManager()).setSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY, true);
+        relayChecksIn("ready");
+        MainActivity a = open();
+        a.showCalls();
+        settle();
+        View root = a.getWindow().getDecorView();
+        assertTrue(text(root), text(root).contains("This phone's hang-up key only works with calls in its Phone app."));
+        tappable(root, "Use it").performClick();
+        assertTrue(a.prefs.phoneApp());
+        assertEquals(Manifest.permission.READ_PHONE_STATE, shadowOf(a).getLastRequestedPermission().requestedPermissions[0]);
+        a.onRequestPermissionsResult(shadowOf(a).getLastRequestedPermission().requestCode, PhoneApp.PERMISSIONS, new int[] { -1, -1 });
+        settle();
+        assertFalse("refused: calls stay here", a.prefs.phoneApp());
+        assertTrue(text(root).contains("hang-up key"));
+
+        shadowOf(app).grantPermissions(PhoneApp.PERMISSIONS);
+        shadowOf(a).clearNextStartedActivities();
+        tappable(root, "Use it").performClick();
+        settle();
+        assertEquals("the switch in Android's settings is the person's", TelecomManager.ACTION_CHANGE_PHONE_ACCOUNTS, shadowOf(a).getNextStartedActivity().getAction());
+        if (!Calls.get(app).phone.enabled()) assertTrue(text(root), text(root).contains("turn Paigr on in Android's list"));
+        ScreensTest.shot(a, "calls-14-phone-app");
+        a.usePhoneApp(false);
+
+        a.top().shown();
+        settle();
+        ScreensTest.shot(a, "calls-13-hang-up-key");
+        tappable(root, "Not now").performClick();
+        settle();
+        assertFalse(text(root).contains("hang-up key"));
+        a.top().shown();
+        settle();
+        assertFalse("asked once", text(root).contains("hang-up key"));
     }
 
     // ------------------------------------------------------------------ missed calls

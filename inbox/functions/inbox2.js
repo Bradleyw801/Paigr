@@ -11,7 +11,10 @@ const MSG = "v2-messages";
 const CONV = "v2-convs";
 const FEED = "v2-feed";
 const TWINS = "v2-twins";
-const ST = "v2-state";        // <tid>/relay, /viewer, /epoch, /wake, /push, /invite
+const ST = "v2-state";        // <tid>/relay, /viewer, /epoch, /wake, /push, /invite, /plan, /use:<yyyymm>
+const SIG = "v2-signals";     // <tid>/<o|i>:<at13>:<id> -> a sealed word about a call being set up, for two minutes
+const CALL = "v2-calls";      // <tid>/c:<at13>:<call> -> a finished call's sealed record
+const CONFIG = "v2-config";   // calls -> what an inbox may use, unless its own plan says otherwise
 
 const FEED_TTL_SECONDS = 3 * 86400;
 const FEED_SKEW_MS = 15000;
@@ -29,6 +32,12 @@ const FILE_TYPE = "application/zip";   // sealed files are opaque bytes; storage
 const TOMB_TTL_SECONDS = 90 * 86400;   // where a merged conversation went, for requests still naming it
 const MERGED_MAX = 200;                // merge records a conversation keeps (see mergedList)
 const CODE_RE = /^[a-z_]{1,24}$/;      // why the relay phone didn't send a reply: a code devices put in their own words
+const SIGNAL_MS = 150000;              // a call is set up in seconds; what's older is about one that never was
+const SIGNAL_MAX = 24000;
+const SIGNAL_INLINE = 3000;            // what fits in a realtime message with room to spare; a longer one is fetched
+const CALL_TTL_SECONDS = 400 * 86400;
+const ICE_TTL_SECONDS = 4 * 3600;      // the longest a call may use its relay servers before asking again
+const CALL_PLAN = { on: true, minutes: 0, icePerDay: 300 };   // minutes a month (0: no limit), relay keys a day
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const HEX64_RE = /^[a-f0-9]{64}$/;
@@ -37,6 +46,8 @@ const SEALED_RE = /^e1\.[A-Za-z0-9_-]{38,48000}$/;
 const MT_RE = /^[a-f0-9]{32}$/;
 const FP_RE = /^[a-f0-9]{8,32}$/;
 const KEY_RE = /^m:[0-9]{13}:[a-z0-9]{8,32}$/;
+const CALL_RE = /^[a-f0-9]{32}$/;
+const CALL_KEY_RE = /^c:[0-9]{13}:[a-f0-9]{32}$/;
 const MEDIA_RE = /^\/media\/v2\/[a-f0-9]{32}\/[a-z0-9_-]{4,64}\/[0-9]{13}-[a-z0-9]{8,32}-[op]\.enc$/;
 
 async function handler(ctx) {
@@ -82,6 +93,15 @@ const AUTHED = {
   "POST /v2/media/put": ["any", mediaPut],
   "POST /v2/media/ticket": ["any", mediaTicket],
   "POST /v2/media/complete": ["any", mediaComplete],
+
+  "POST /v2/call/signal": ["any", callSignal],
+  "GET /v2/call/signal": ["any", callSignals],
+  "GET /v2/call/ice": ["any", callIce],
+  "GET /v2/calls": ["inbox", calls],
+  "POST /v2/calls/seen": ["inbox", callsSeen],
+  "POST /v2/calls/clear": ["inbox", callsClear],
+  "POST /v2/relay/calls": ["relay", callLog],
+  "GET /v2/usage": ["any", usage],
 
   "POST /v2/relay/ingest": ["relay", ingest],
   "GET /v2/relay/outbox": ["relay", outbox],
@@ -1140,10 +1160,19 @@ async function heartbeat(ctx, me, body) {
   if (typeof body.imageReply === "boolean") rec.imageReply = body.imageReply;
   const store = storeOf(body.store);
   if (store) rec.store = store;
+  // Whether calls can go through this phone, and if not, what's missing: a code devices put in their own words.
+  const line = body.calls && typeof body.calls === "object" ? body.calls : null;
+  if (line && typeof line.state === "string" && CODE_RE.test(line.state)) {
+    rec.calls = { state: line.state, sims: Math.min(4, Math.max(0, Math.floor(num(line.sims)))), voicemail: !!line.voicemail };
+  }
   await ctx.data.put(ST, P(tid, "relay"), rec);
+  // Calls just became possible there, or stopped being: open devices show it now, not at their next look.
+  if (prev && (prev.calls && prev.calls.state || "") !== (rec.calls && rec.calls.state || "")) await doorbell(ctx, tid, "i", "relay", {});
   const viewerActive = await isViewerActive(ctx, tid);
   const queued = await ctx.data.query(MSG, "by-status", { eq: P(tid, "queued"), limit: 1 });
-  return json(200, Object.assign({ ok: true, serverTime: now, pollSeconds: viewerActive || queued.items.length ? 5 : 20 }, await wakeOf(ctx, tid)));
+  const out = Object.assign({ ok: true, serverTime: now, pollSeconds: viewerActive || queued.items.length ? 5 : 20 }, await wakeOf(ctx, tid));
+  if (rec.calls) out.callsAllowed = (await callPlan(ctx, tid)).on;
+  return json(200, out);
 }
 
 async function relayOf(ctx, tid) {
@@ -1232,14 +1261,15 @@ async function feedSince(ctx, tid, cursor) {
   }
   const reload = [...new Set([...latest.values()].filter(v => v.touch).map(v => v.conv))];
   const seen = [...latest.values()].filter(v => v.seen).map(v => v.conv);
-  const items = [...latest.values()].filter(v => !v.touch && !v.seen).map(pub);
+  const calls = [...latest.values()].filter(v => v.calls);
+  const items = [...latest.values()].filter(v => !v.touch && !v.seen && !v.calls).map(pub);
   const convIds = [...new Set(items.map(m => m.conv).concat(reload, seen).filter(Boolean))];
   const convs = [];
   for (let i = 0; i < convIds.length; i += 25) {
     const r = await ctx.data.batchGet(CONV, convIds.slice(i, i + 25).map(c => P(tid, c)));
     for (const x of r.items) if (x.found && x.value) convs.push(x.value);
   }
-  return { items, convs, reload, cursor: next, more };
+  return Object.assign({ items, convs, reload, cursor: next, more }, calls.length ? { calls } : {});
 }
 
 /**
@@ -1574,6 +1604,178 @@ function mediaOf(tid, conv, m, sealedFor) {
   if (path) out.path = path;
   if (preview) out.preview = preview;
   return out;
+}
+
+// ------------------------------------------------------------------ calls
+// The relay phone carries a device's calls on its own SIM (PROTOCOL.md, Calls). The two connect straight to each other,
+// or through a relay server that only passes on what it can't read; this hands them the few sealed words that takes,
+// the relay server's keys, and keeps the sealed list of calls. It never learns who was called.
+
+/**
+ * A sealed word about a call being set up: from the relay phone to the inbox's devices, or from a device to the relay
+ * phone. Kept two minutes for one whose connection was down just then, and rung through with the word itself inside
+ * when it fits, so a call doesn't wait for a second request. `ring` says a call is coming in and `over` that it stopped
+ * ringing, for the web push.
+ */
+async function callSignal(ctx, me, body) {
+  const call = typeof body.call === "string" && CALL_RE.test(body.call) ? body.call : null;
+  const e = sealed(body.e);
+  if (!call || !e || e.length > SIGNAL_MAX) throw bad("call and e required");
+  const to = me.role === "relay" ? "i" : "o";
+  const at = Date.now();
+  const id = to + ":" + pad13(at) + ":" + rid();
+  await ctx.data.put(SIG, P(me.tid, id), { call, e, at }, { ttlSeconds: Math.ceil(SIGNAL_MS / 1000) + 30 });
+  await doorbell(ctx, me.tid, to, "call", Object.assign({ call, id, at }, e.length <= SIGNAL_INLINE ? { e } : {}));
+  if (me.role === "relay" && body.ring === true) {
+    await pushAll(ctx, me.tid, { title: "Incoming call", body: "Open Paigr to answer.", tag: "call", url: "/?calls=1" });
+  } else if (me.role === "relay" && body.over === true) {
+    await pushAll(ctx, me.tid, { title: "Call over", body: "", tag: "call", url: "/?calls=1" });   // takes that one away
+  }
+  return json(200, { ok: true, id, serverTime: at });
+}
+
+/** What was said to this device (or the relay phone) in the last two minutes, oldest first; each has an id to take it once by. */
+async function callSignals(ctx, me, body, q) {
+  const to = me.role === "relay" ? "o" : "i";
+  const now = Date.now();
+  const since = Math.max(now - SIGNAL_MS, Number(q.after) || 0);
+  const call = typeof q.call === "string" && CALL_RE.test(q.call) ? q.call : null;
+  const page = await ctx.data.list(SIG, { keyPrefix: P(me.tid, to + ":"), startAfter: P(me.tid, to + ":" + pad13(since)), order: "asc", limit: 100 });
+  const items = page.items.filter(i => i.value && i.value.at >= now - SIGNAL_MS && (!call || i.value.call === call))
+    .map(i => Object.assign({ id: unP(me.tid, i.key) }, i.value));
+  return json(200, { items, serverTime: now });
+}
+
+/** What an inbox may use: its own plan, or the one everybody has. */
+async function callPlan(ctx, tid) {
+  const own = await ctx.data.get(ST, P(tid, "plan"));
+  const all = own ? null : await ctx.data.get(CONFIG, "calls");
+  const p = Object.assign({}, CALL_PLAN, own || all || {});
+  return { on: p.on !== false, minutes: Math.max(0, num(p.minutes)), icePerDay: Math.max(0, num(p.icePerDay)) };
+}
+
+const monthOf = (t) => new Date(t).toISOString().slice(0, 7).replace("-", "");
+
+/** Adds to this month's figures (`change` returns false to leave them): calls, seconds, relay keys handed out. */
+async function countUse(ctx, tid, change) {
+  const key = P(tid, "use:" + monthOf(Date.now()));
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const cur = await ctx.data.getWithMeta(ST, key);
+    const u = Object.assign({ calls: 0, secs: 0, ice: 0, day: "", iceDay: 0 }, cur && cur.value || {});
+    if (change(u) === false) return null;
+    try {
+      await ctx.data.put(ST, key, u, cur && cur.value ? { ifVersion: cur.version } : { ifNotExists: true });
+      return u;
+    } catch (e) {
+      if (!isConflict(e)) throw e;
+    }
+  }
+  return null;
+}
+
+/** The relay servers a call may go through when the two phones can't reach each other straight, with keys for a few hours. */
+async function callIce(ctx, me) {
+  const plan = await callPlan(ctx, me.tid);
+  if (!plan.on) return json(402, { code: "plan", error: "Calls are off for this inbox." });
+  const today = new Date().toISOString().slice(0, 10);
+  let why = "limit";
+  const counted = await countUse(ctx, me.tid, u => {
+    if (plan.minutes && u.secs >= plan.minutes * 60) { why = "minutes"; return false; }
+    if (u.day !== today) { u.day = today; u.iceDay = 0; }
+    if (plan.icePerDay && u.iceDay >= plan.icePerDay) return false;
+    u.iceDay++;
+    u.ice++;
+  });
+  if (!counted) return json(429, { code: why, error: "No more calls for now." });
+  const none = { iceServers: [], ttlSeconds: ICE_TTL_SECONDS };
+  if (!ctx.rtc || typeof ctx.rtc.iceServers !== "function") return json(200, none);
+  try {
+    const r = await ctx.rtc.iceServers({ ttlSeconds: ICE_TTL_SECONDS });
+    return json(200, { iceServers: r && Array.isArray(r.iceServers) ? r.iceServers : [], ttlSeconds: r && num(r.ttlSeconds) || ICE_TTL_SECONDS });
+  } catch (e) {
+    console.warn("no relay servers", e && e.message);   // on the same network, or with open ones, the two still connect
+    return json(200, none);
+  }
+}
+
+/** Calls that are over, from the relay phone: each one's sealed record for the devices' list, and its length for the month's figures. */
+async function callLog(ctx, me, body) {
+  const tid = me.tid;
+  const now = Date.now();
+  const list = Array.isArray(body.items) ? body.items.slice(0, 20) : [];
+  const added = [], results = [];
+  let secs = 0, missed = 0;
+  for (const it of list) {
+    const call = it && typeof it.call === "string" && CALL_RE.test(it.call) ? it.call : null;
+    const e = sealed(it && it.e);
+    const at = Math.floor(num(it && it.at));
+    if (!call || !e || at < now - 60 * 86400000 || at > now + 86400000) { results.push({ call: call || "", ok: false }); continue; }
+    const k = "c:" + pad13(at) + ":" + call;
+    try {
+      await ctx.data.put(CALL, P(tid, k), { k, e, at }, { ttlSeconds: CALL_TTL_SECONDS, ifNotExists: true });
+      added.push({ k, e, at, calls: true });
+      secs += Math.min(86400, Math.max(0, Math.floor(num(it.secs))));
+      if (it.missed === true) missed++;
+    } catch (err) {
+      if (!isConflict(err)) throw err;   // sent again after a lost answer: already here, and counted
+    }
+    results.push({ call, ok: true });
+  }
+  if (added.length) {
+    await feedAdd(ctx, tid, added);
+    await countUse(ctx, tid, u => { u.calls += added.length; u.secs += secs; });
+    await doorbell(ctx, tid, "i", "calls", {});
+    if (missed) await pushAll(ctx, tid, { title: missed === 1 ? "Missed call" : missed + " missed calls", body: "Open Paigr to see who.", tag: "missed", url: "/?calls=1" });
+  }
+  return json(200, { results });
+}
+
+/** The list of calls, newest first, and up to when they've been looked at. */
+async function calls(ctx, me, body, q) {
+  const before = typeof q.before === "string" && CALL_KEY_RE.test(q.before) ? q.before : null;
+  const page = await ctx.data.list(CALL, Object.assign({ keyPrefix: P(me.tid, "c:"), order: "desc", limit: 50 }, before ? { endBefore: P(me.tid, before) } : {}));
+  const seen = await ctx.data.get(ST, P(me.tid, "calls-seen"));
+  return json(200, { items: page.items.filter(i => i.value).map(i => i.value), more: !!page.cursor, seen: seen && num(seen.at) || 0 });
+}
+
+/** The list was looked at: missed calls up to then are no news on any device. */
+async function callsSeen(ctx, me, body) {
+  const at = Math.min(Date.now() + 60000, Math.max(0, Math.floor(num(body.at))));
+  const cur = await ctx.data.get(ST, P(me.tid, "calls-seen"));
+  if (cur && num(cur.at) >= at) return json(200, { ok: true, seen: num(cur.at) });
+  await ctx.data.put(ST, P(me.tid, "calls-seen"), { at });
+  await feedAdd(ctx, me.tid, [{ k: "calls-seen", seenAt: at, calls: true }]);
+  await doorbell(ctx, me.tid, "i", "calls", {});
+  return json(200, { ok: true, seen: at });
+}
+
+/** Takes one call, or all of them, off the list on every device. */
+async function callsClear(ctx, me, body) {
+  const one = typeof body.k === "string" && CALL_KEY_RE.test(body.k) ? body.k : null;
+  if (!one && body.all !== true) throw bad("k or all required");
+  let n = 0;
+  if (one) {
+    await ctx.data.delete(CALL, P(me.tid, one));
+    n = 1;
+  } else {
+    for (let page = 0; page < 20; page++) {
+      const r = await ctx.data.list(CALL, { keyPrefix: P(me.tid, "c:"), order: "asc", limit: 100 });
+      for (const i of r.items) await ctx.data.delete(CALL, i.key);
+      n += r.items.length;
+      if (r.items.length < 100) break;
+    }
+  }
+  await feedAdd(ctx, me.tid, [one ? { k: one, gone: true, calls: true } : { k: "calls-cleared", upTo: Date.now(), calls: true }]);
+  await doorbell(ctx, me.tid, "i", "calls", {});
+  return json(200, { ok: true, removed: n });
+}
+
+/** This month's figures and what the inbox may use. */
+async function usage(ctx, me) {
+  const month = monthOf(Date.now());
+  const u = await ctx.data.get(ST, P(me.tid, "use:" + month)) || {};
+  const plan = await callPlan(ctx, me.tid);
+  return json(200, { month, calls: num(u.calls), minutes: Math.ceil(num(u.secs) / 60), plan: { calls: plan.on, minutes: plan.minutes } });
 }
 
 // ------------------------------------------------------------------ helpers

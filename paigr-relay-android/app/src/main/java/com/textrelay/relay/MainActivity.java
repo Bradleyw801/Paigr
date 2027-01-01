@@ -58,6 +58,7 @@ public class MainActivity extends Activity {
     private Ui.Row batteryRow;
     private Ui.Row historyRow;
     private Ui.Row smsRow;
+    private Ui.Row callsRow;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
@@ -224,6 +225,8 @@ public class MainActivity extends Activity {
         more.addView(historyRow.view);
         smsRow = ui.row(R.drawable.ic_sms, Ui.BRAND.hi, "SMS fallback", v -> startActivity(new Intent(this, MoreActivity.class)));
         more.addView(smsRow.view);
+        callsRow = ui.row(R.drawable.ic_phone, Ui.BRAND.hi, "Calls", v -> startActivity(new Intent(this, CallsActivity.class)));
+        more.addView(callsRow.view);
         Ui.Row guide = ui.row(R.drawable.ic_home, Ui.BRAND.hi, "Leave this phone at home", v -> startActivity(new Intent(this, WizardActivity.class)));
         guide.sub("Calls, charging and Wi-Fi, step by step");
         ui.endValue(guide, "", true);
@@ -318,6 +321,11 @@ public class MainActivity extends Activity {
         ui.endValue(historyRow, store ? "" : "Turn on", true);
         smsRow.sub(sms ? (contacts ? "On" : "On, numbers from Messages only") : "Off");
         ui.endValue(smsRow, sms ? "" : "Turn on", true);
+        boolean calls = prefs.calls();
+        String state = calls ? CallDesk.get(this).state() : CallDesk.OFF;
+        boolean callsReady = CallDesk.READY.equals(state);
+        callsRow.sub(!calls ? "Stay on this phone" : callsReady ? "Ring on your other devices" : CallsActivity.words(state)[0]);
+        ui.endValue(callsRow, calls ? "" : "Turn on", true);
     }
 
     /** Everything the card knows, for whoever taps it. */

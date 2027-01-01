@@ -132,6 +132,10 @@ final class Model {
         String note = "";
         String model = "";
         Store store;
+        /** Whether calls can go through it: "ready", or a code for what's in the way; "" from one that knows nothing of calls. */
+        String calls = "";
+        int sims;
+        boolean voicemail;
     }
 
     static final class Device {

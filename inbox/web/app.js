@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "1.1.0";
+  const VERSION = "1.2.0";
   const KEY = "relay.key";
   /** This device's place in a private inbox (v2), in a browser: { tid, token, key }. The Texts app keeps it itself. */
   const LINK = "relay.link2";
@@ -22,7 +22,7 @@
   const PULL_MAX = 96;
 
   const $ = (id) => document.getElementById(id);
-  const views = { connect: $("view-connect"), inbox: $("view-inbox"), thread: $("view-thread"), compose: $("view-compose"), details: $("view-details"), settings: $("view-settings") };
+  const views = { connect: $("view-connect"), inbox: $("view-inbox"), thread: $("view-thread"), compose: $("view-compose"), dial: $("view-dial"), details: $("view-details"), settings: $("view-settings") };
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
   // Inside the Texts Android app the page gets a small bridge: the app keeps the device key and shows notifications.
@@ -51,6 +51,7 @@
     syncTimer: null,
     syncing: false,
     view: "inbox",
+    list: "texts",             // which of the inbox's two lists is up: "texts", or "calls" where the relay phone carries them
     loadedInbox: false,
     filter: "",                // inbox search text, lowercased
     showFiltered: false,       // the Filtered section of the list, opened
@@ -64,12 +65,16 @@
     unsent: new Map()          // started here and not yet in the inbox (nothing sent in them so far): conv -> record
   };
 
+  /** Calls on this page (calls.js), once started; null where there are none. */
+  let calls = null;
+
   // ------------------------------------------------------------ helpers
 
   function show(name) {
     if (name !== "thread" && state.find.open) closeFind(false);
     state.view = name;
-    for (const [n, el] of Object.entries(views)) el.hidden = n !== name;
+    for (const [n, el] of Object.entries(views)) if (el) el.hidden = n !== name;
+    if (calls && name === "inbox") calls.list(state.list);
   }
 
   function toast(text, ms) {
@@ -133,7 +138,7 @@
         throw err;
       }
     }
-    if (!res.ok) throw new Error(refusal(res.status, data));
+    if (!res.ok) throw Object.assign(new Error(refusal(res.status, data)), { status: res.status, code: data && typeof data.code === "string" && /^[a-z_]{2,20}$/.test(data.code) ? data.code : "" });
     return v2 ? await openResponse(url, data) : data;
   }
 
@@ -590,9 +595,10 @@
   }
 
   function relayStrip() {
+    if (calls) calls.refresh();
     const strip = $("relay-strip");
     const h = relayHealth(state.relay);
-    strip.className = "strip " + h.level;
+    strip.className = "strip for-texts " + h.level;
     strip.innerHTML = "";
     strip.appendChild(el("span", "dot"));
     strip.appendChild(el("span", "label", h.chip));
@@ -660,9 +666,11 @@
     state.loadedInbox = true;
     renderInbox();
     relayStrip();
+    if (calls) calls.load();
   }
 
   function renderInbox() {
+    if (calls) calls.tabs();
     const list = $("conv-list");
     list.innerHTML = "";
     let items = [...state.convs.values()].sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
@@ -776,6 +784,7 @@
     paint($("view-thread"), conv);
     paint($("view-details"), conv);
     fillAvatar($("thread-avatar"), c);
+    if ($("thread-call-btn")) $("thread-call-btn").hidden = !calls || !calls.canCall(conv);
     renderBackCount();
     $("msg-list").innerHTML = "";
     $("load-more").hidden = true;
@@ -2180,6 +2189,7 @@
           if (conv === state.current && (state.view === "thread" || state.view === "details")) reopen = conv;
           else { state.msgs.delete(conv); state.cursors.delete(conv); state.complete.delete(conv); }
         }
+        if (calls && data.calls) await calls.apply(data.calls);
         if (data.cursor) state.feed = data.cursor;
         state.relay = data.relay;
         if (Number.isFinite(data.serverTime)) state.clockSkew = data.serverTime - Date.now();
@@ -2253,7 +2263,7 @@
   }
 
   function startSync() {
-    stopSync();
+    if (state.syncTimer) clearInterval(state.syncTimer);
     sync();
     state.syncTimer = setInterval(() => { if (!doorbell.connected || Date.now() - doorbell.lastSyncAt > SYNC_CONNECTED_MS) sync(); }, SYNC_MS);
     doorbell.open();
@@ -2262,7 +2272,8 @@
   function stopSync() {
     if (state.syncTimer) clearInterval(state.syncTimer);
     state.syncTimer = null;
-    doorbell.close();
+    // A page behind another window goes on listening where calls ring here, and while one is on.
+    if (!linked() || !calls || !calls.listening()) doorbell.close();
   }
 
   /** Throws away everything held here and reloads every conversation; the open one reloads too. */
@@ -2386,7 +2397,7 @@
           try { m = JSON.parse(e.data); } catch { return; }
           this.ring(m.type || "", m.payloadJson ? JSON.parse(m.payloadJson) : {});
         };
-        ws.onclose = () => { this.socket = null; this.connected = false; this.retry(); };
+        ws.onclose = () => { if (this.socket !== ws) return; this.socket = null; this.connected = false; this.retry(); };
         ws.onerror = () => { try { ws.close(); } catch { /* already closing */ } };
       } catch {
         this.socket = null;
@@ -2404,7 +2415,9 @@
       const ws = this.socket; this.socket = null; this.connected = false;
       if (ws) try { ws.close(); } catch { /* fine */ }
     },
-    ring() {
+    ring(type, payload) {
+      if (calls && type === "call") { calls.rang(payload).catch(() => {}); return; }   // words for a call being set up, not news for the inbox
+      if (calls && type === "open") calls.catchUp().catch(() => {});
       this.lastSyncAt = Date.now();
       sync();   // new messages and sent/failed changes all come through the arrival log
     }
@@ -2457,6 +2470,8 @@
       for (const p of [...mediaUrls.keys()]) forgetMedia(p);
       mediaPinned.clear();
       opened.clear();
+      if (calls) calls.forget();
+      doorbell.close();   // its ticket is the other inbox's
     }
     state.link = l;
     state.keys = l ? await TR2.inboxKeys(TR2.unb64u(l.key)) : null;
@@ -3188,6 +3203,7 @@
     renderHistory();
     renderPushState();
     renderInstall();
+    if (calls) calls.settings();
     $("approve-panel").hidden = true;
     $("approve-sub").textContent = (canScan() ? "Scan" : "Type") + " the code Paigr Relay shows on it"
       + (state.link ? "" : ". Your inbox becomes private, with everything in it.");
@@ -3273,6 +3289,7 @@
       if (state.find.open) return;
       if (state.view === "details") { show("thread"); return; }
       if (state.view === "thread" || state.view === "compose") backToInbox();
+      if (state.view === "dial") $("dial-back").click();
     });
     $("lightbox").addEventListener("click", e => {
       if (e.target.id !== "lightbox-open" && e.target.tagName !== "VIDEO" && e.target.tagName !== "AUDIO") closeLightbox();
@@ -3306,6 +3323,7 @@
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("message", e => {
         if (e.data && e.data.conv) openThread(e.data.conv);
+        else if (e.data && e.data.calls && calls) { state.list = "calls"; show("inbox"); }
       });
     }
   }
@@ -3322,6 +3340,15 @@
   };
 
   async function init() {
+    // Calls are for a browser: the Android app has its own. (And a page kept from before them has no calls.js.)
+    if (!native && window.PaigrCalls && window.Handset && $("call")) {
+      calls = window.PaigrCalls.start({
+        $, el, icon, api, state, show, toast, paint, fillAvatar, fmtTime, openThread, startConversation, renderInbox, storageGet, storageSet,
+        unlinked: (m) => unlinkedHere(m),
+        /** A call began or ended, or how they ring here changed: whether a page in the background listens may have too. */
+        callChanged() { if (document.visibilityState !== "visible") { if (calls && calls.listening() && linked()) doorbell.open(); else doorbell.close(); } }
+      });
+    }
     wire();
     if (native && state.key && !nativeCall("key")) nativeCall("setKey", state.key);
     if ("serviceWorker" in navigator) {
@@ -3354,8 +3381,14 @@
     nameThisDevice().catch(() => {});
     renderMove();
     if (state.link && state.key) moveIn();
-    const conv = new URLSearchParams(location.search).get("conv");
-    if (conv) {
+    const asks = new URLSearchParams(location.search), conv = asks.get("conv");
+    if (calls && asks.get("calls")) {
+      // Opened from a call's notification: it may still be ringing.
+      history.replaceState(null, "", "/");
+      calls.catchUp().catch(() => {});
+      await loadInbox().catch(() => {});
+      calls.list("calls");
+    } else if (conv) {
       history.replaceState(null, "", "/");
       await loadInbox().catch(() => {});
       openThread(conv);

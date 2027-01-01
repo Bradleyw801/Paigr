@@ -5,6 +5,7 @@
 // It runs the same inbox code as the hosted server (functions/inbox2.js, and functions/watch2.js every five minutes),
 // on your own machine. The phones seal every message, name and picture before sending it, so this server only ever
 // stores what it can't read, in DATA_DIR. It talks to nobody but the phones: no push service, no analytics, no updates.
+// For calls it passes on the sealed words that set one up; their sound goes between the phones, never through here.
 //
 //   node server/paigr-server.js            listens on port 8787 and keeps everything in ./paigr-data
 //   TOR=1 node server/paigr-server.js      runs as a Tor onion service instead, and prints the onion address
@@ -18,6 +19,10 @@
 //   TRUST_PROXY  1 to take the address from the proxy's X-Forwarded-Proto and X-Forwarded-Host instead
 //   TLS_CERT, TLS_KEY   certificate and key files, to serve https itself
 //   LOG          1 to log each request: method, route, status and time. Never addresses, tokens or contents.
+//   TURN_URLS    a TURN server of yours, for calls between phones that can't reach each other straight
+//                (turn:turn.example.com:3478, more with commas); with TURN_SECRET, the secret it shares with this
+//                server (coturn's static-auth-secret), or TURN_USER and TURN_PASSWORD
+//   STUN_URLS    a STUN server of yours (stun:turn.example.com:3478), which tells a phone its own outside address
 //
 // Needs Node 22.5 or later. No packages: only Node's own modules, so there is nothing else to audit.
 
@@ -30,7 +35,7 @@ const crypto = require("crypto");
 const { spawn } = require("child_process");
 const { createStore } = require("./store");
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const ROOT = path.join(__dirname, "..");
 
 const LIMITS = {
@@ -91,8 +96,20 @@ function config(env) {
     tlsCert: env.TLS_CERT || "",
     tlsKey: env.TLS_KEY || "",
     log: env.LOG === "1" || env.LOG === "true",
-    watchSeconds: Number(env.WATCH_SECONDS || 300)
+    watchSeconds: Number(env.WATCH_SECONDS || 300),
+    stun: servers("STUN_URLS", env.STUN_URLS, /^stuns?:[^\s,]{3,200}$/),
+    turn: servers("TURN_URLS", env.TURN_URLS, /^turns?:[^\s,]{3,200}$/),
+    turnSecret: env.TURN_SECRET || "",
+    turnUser: env.TURN_USER || "",
+    turnPassword: env.TURN_PASSWORD || ""
   };
+}
+
+/** A comma-separated list of STUN or TURN addresses, each checked. */
+function servers(name, value, shape) {
+  const list = String(value || "").split(",").map(x => x.trim()).filter(Boolean);
+  for (const u of list) if (!shape.test(u)) throw new Error(name + " must be like " + (name === "TURN_URLS" ? "turn:turn.example.com:3478" : "stun:stun.example.com:3478"));
+  return list;
 }
 
 /**
@@ -412,9 +429,32 @@ async function start(options) {
     return proto + "://" + host.toLowerCase();
   }
 
+  /**
+   * What a call may go through when the two phones can't reach each other straight: your own TURN server, with a user
+   * name that runs out (TURN_SECRET, as coturn's use-auth-secret checks it) or a fixed one. With none, a call needs
+   * both phones on the same network, or on the same VPN.
+   */
+  const rtc = {
+    async iceServers(o) {
+      const ttlSeconds = Math.min(86400, Math.max(60, Number(o && o.ttlSeconds) || 3600));
+      const iceServers = [];
+      if (cfg.stun && cfg.stun.length) iceServers.push({ urls: cfg.stun });
+      if (cfg.turn && cfg.turn.length) {
+        let username = cfg.turnUser, credential = cfg.turnPassword;
+        if (cfg.turnSecret) {
+          username = (Math.floor(Date.now() / 1000) + ttlSeconds) + ":paigr";
+          credential = crypto.createHmac("sha1", cfg.turnSecret).update(username).digest("base64");
+        }
+        iceServers.push({ urls: cfg.turn, username, credential });
+      }
+      return { iceServers, ttlSeconds };
+    }
+  };
+
   function ctxFor(origin, request) {
     return {
       data: store.data,
+      rtc,
       files: filesFor(origin),
       realtime: realtimeFor(origin.replace(/^http/, "ws")),
       crypto: cryptoApi,

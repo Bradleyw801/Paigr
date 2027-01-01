@@ -20,20 +20,23 @@ final class Hedy {
         final boolean unlinked;
         /** What the inbox said, when it's one of the sentences this app knows (SERVER_SAYS); otherwise "". */
         final String said;
+        /** Why calls were refused, when it's one of the codes this app knows ("plan", "minutes", "limit"); otherwise "". */
+        final String word;
 
         ApiException(int code, String message) {
-            this(code, message, false, "");
+            this(code, message, false, "", "");
         }
 
         ApiException(int code, String message, boolean unlinked) {
-            this(code, message, unlinked, "");
+            this(code, message, unlinked, "", "");
         }
 
-        ApiException(int code, String message, boolean unlinked, String said) {
+        ApiException(int code, String message, boolean unlinked, String said, String word) {
             super(code + ": " + message);
             this.code = code;
             this.unlinked = unlinked;
             this.said = said == null ? "" : said;
+            this.word = word == null ? "" : word;
         }
 
         boolean keyRejected() {
@@ -156,7 +159,7 @@ final class Hedy {
             int status = c.getResponseCode();
             InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
             String text = in == null ? "" : readAll(in);
-            if (status < 200 || status >= 300) throw new ApiException(status, ApiException.words(status), (status == 401 || status == 403) && saysUnlinked(text), knownWords(text));
+            if (status < 200 || status >= 300) throw new ApiException(status, ApiException.words(status), (status == 401 || status == 403) && saysUnlinked(text), knownWords(text), knownCode(text));
             try {
                 return text.isEmpty() ? new JSONObject() : new JSONObject(text);
             } catch (JSONException e) {
@@ -205,6 +208,15 @@ final class Hedy {
             String said = e instanceof String ? (String) e : e instanceof JSONObject ? ((JSONObject) e).optString("message", "") : "";
             return SERVER_SAYS.contains(said) ? OWN_WORDS.getOrDefault(said, said) : "";
         } catch (JSONException | RuntimeException e) {
+            return "";
+        }
+    }
+
+    private static String knownCode(String text) {
+        try {
+            String c = new JSONObject(text).optString("code", "");
+            return "plan".equals(c) || "minutes".equals(c) || "limit".equals(c) ? c : "";
+        } catch (JSONException e) {
             return "";
         }
     }

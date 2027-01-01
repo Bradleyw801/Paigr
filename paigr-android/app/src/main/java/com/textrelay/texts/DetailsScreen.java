@@ -28,6 +28,7 @@ final class DetailsScreen extends Screen {
     private final Ui.Keycap key;
     private final TextView name;
     private final TextView sub;
+    private final FrameLayout phone;
     private final Ui.Segmented tabs;
     private final TextView status;
     private final GridView grid;
@@ -65,6 +66,11 @@ final class DetailsScreen extends Screen {
         sub = ui.line("", 12.5f, Ui.BOLD, 0xCCFFFFFF);
         texts.addView(sub);
         bar.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        phone = ui.iconButton(R.drawable.ic_call, "Call", Color.WHITE, v -> {
+            Model.Conv cv = inbox.convs.get(conv);
+            if (cv != null) a.call("", cv.name, conv);
+        });
+        bar.addView(phone);
         top.addView(bar);
         col.addView(top);
 
@@ -139,6 +145,7 @@ final class DetailsScreen extends Screen {
         key.set(h, cv != null ? cv.name : "", cv != null && cv.group);
         name.setText(cv != null ? cv.name : "Conversation");
         sub.setText(cv != null && cv.group ? "Group conversation" : "Photos, files and links");
+        phone.setVisibility(cv != null && !cv.group && CallWords.used(inbox.relay) ? View.VISIBLE : View.GONE);
         top.setBackground(ui.gradient(h.base, h.partner, GradientDrawable.Orientation.TL_BR, 0));
         select(tab);
         fill();

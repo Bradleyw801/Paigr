@@ -26,7 +26,8 @@ Paigr, or the web page in a browser, is an inbox device (the "inbox" role). The 
   seal is bound to*): `tr2:m:<conv>:<in|out>` message payload (its conversation and direction), `tr2:n:<conv>`
   conversation name, `tr2:f:<conv>:<ts13>:<fp>:<o|p>` file, `tr2:o:<conv>` reply request, `tr2:merge:<into>` merge
   record, `tr2:box` link box, `tr2:wrap` phone wrap, `tr2:note` the relay phone's status note, `tr2:dev:<id>` a
-  device's name for itself. `<conv>` is the keyed conversation id, `<ts13>` the message time in ms padded to 13
+  device's name for itself, `tr2:call:<call>:<o|i>` a word about a call being set up (`o` to the relay phone, `i` to the
+  inbox's devices), `tr2:calls:<call>` a finished call's line in the list. `<conv>` is the keyed conversation id, `<ts13>` the message time in ms padded to 13
   digits, `<fp>` the keyed fingerprint, `<id>` a device's id (see Devices).
 - `mac(s) = HMAC-SHA256(Kmac, s)`.
 
@@ -45,6 +46,10 @@ Times, directions, read state, delivery status, which messages are copies of eac
 a text quiet (Filtered conversations, below) stay visible: the server needs them to deduplicate, sync, count unread
 and file. What devices show is the sealed version of each: the server's copy
 only sorts and counts.
+
+Of a call it sees that there was one: when it was, how long it took, whether it was missed, and the sizes and times of
+the few sealed words that set it up. It never sees who it was with, which way it went, or any of its sound (see
+*Calls*).
 
 ## What each seal is bound to
 
@@ -71,8 +76,8 @@ it belongs to, and devices open it only as that conversation's:
   `before_move`), which each device puts in its own words; the server keeps no free text with it. The relay
   phone's own words about itself, and its model, come only from its sealed note. Its refusals show only when they're
   one of the page's known sentences, and dialogs use only the page's own sentences; web push shows only the page's own
-  wording (the server's title picks which, and the offline notice takes only its minutes), and a notification opens
-  only the inbox or one of its conversations (`/` or `/?conv=<id>`). A device's name shows only as that device sealed
+  wording (the server's title picks which, the offline notice takes only its minutes, and missed calls only how many), and a
+  notification opens only the inbox, its calls or one of its conversations (`/`, `/?calls=1` or `/?conv=<id>`). A device's name shows only as that device sealed
   it for itself (see Devices); the relay phone's line shows the model from its sealed note. Counts and times from the
   server show only when they're numbers. The page also runs under a content security policy (scripts only from itself), and file addresses
   from the server are used only when they're https (or its own origin).
@@ -230,6 +235,76 @@ relay phone's reading no longer moves that conversation either way. The change g
 relay phone: marking a conversation Filtered on a device doesn't mark it spam in Messages, and Messages' spam folder
 only ever shows here through the texts that reach the store.
 
+## Calls
+
+The relay phone carries its devices' calls on its own SIM. A call to its number rings on every device that's online, and
+one a device makes goes out on that number. The sound goes straight between the two phones, or through a relay server
+that only passes on what it can't read. What it takes to set that up goes through the inbox, sealed.
+
+**Words.** `POST /v2/call/signal {call, e, ring?, over?}`: `e = seal(Kenc, JSON words, "tr2:call:" + call + ":" + way)`, where
+`call` is 32 random hex digits that name the call and `way` is `o` for a word to the relay phone, `i` for one to the
+devices. The server keeps each for two and a half minutes and rings the other side with it (`type: "call"`, with `e`
+itself inside when it's at most 3000 characters); a phone that was offline just then, or is told of a longer one, asks
+`GET /v2/call/signal?call=&after=`. A word is taken once, whichever way it came. For the web push, `ring: true` marks a call
+coming in and `over: true` that it stopped ringing.
+
+To the devices: `ring {num, name, conv?, sim?, ts}`, `stop {why, leg?}` (`answered` with the leg that did, `home`,
+`declined`, `missed`), and to one device's leg `answer {leg, i, sdp}`, `cand {leg, i, c: [{m, i, c}]}`, `no {leg, why}`.
+To the relay phone: `offer {leg, i, sdp, ts, for: "ring"|"dial"|"join", num? | conv?, sim?}`, `cand {leg, i, c}`,
+`decline`, `bye {leg}`. `leg` is 16 random hex digits for one device's connection, `i` which round of offer and answer it is
+(the first, or one after the connection was lost or the network changed).
+
+**The connection** is WebRTC: DTLS-SRTP with one Opus stream each way, and a data channel (`paigr`, negotiated, id 0). The
+device offers and the relay phone answers. The certificates' fingerprints travel inside the sealed offer and answer, so
+nobody in between, the inbox server included, can sit in the middle. Every device connects while it rings, with no sound
+either way until the person answers, so an answered call is heard at once.
+
+Over the data channel a device says `take {id}` (answer), `decline {id}`, `hang {id?}`, `tone {d}`, `hold {id, on}`,
+`merge`, `call {id, num? | conv?, sim?}` (someone else, with the first on hold), `sound` (try another way to the call's
+sound on the relay phone) and `state`. The relay phone says `state {calls: [{id, state, out, num, name, conv?, sim?,
+secs?, why?}], sound, heard}`, the whole of it every time something changes, `cant {why}` and `gone {why}`. A call's
+`state` is `ringing`, `dialing`, `active`, `held`, `joined` (part of a conference, which is a line of its own) or
+`ended`.
+
+**What makes it safe.**
+
+- The SIM's call is answered only when a connected device says `take`. Unanswered, it goes to voicemail as it always has.
+- A device's call is placed only once that device is connected, which takes the key whose fingerprint was in its offer. An
+  offer the server holds back, or sends twice, calls nobody. An offer of a later round for a leg the relay phone doesn't
+  have is refused (`over`), and starts nothing.
+- A `ring` older than ten minutes is none, and one for a call that's over ends at the first word from the relay phone.
+- Emergency numbers are refused on both sides: the relay phone isn't where the caller is. Devices send people to the
+  phone's own dialer.
+- The first device to `take` has the call. The others are told, and only the one in the call can do anything to it.
+- A device that loses its connection has 35 seconds to come back, with a new round on the same leg or `join` on a new
+  one. After that the relay phone hangs up, so the other person isn't left with silence.
+- One that closes its data channel is done: the relay phone hangs up 3 seconds later. A device whose relay phone closed
+  the channel without a `gone` offers another round, and hears `no {why: "over"}` if there's nothing to come back to.
+- A last word can get lost with the connection it was said over. A `hang` that brings no `gone` within a second and a half
+  is followed by `bye` through the inbox, a `decline` goes both ways at once, and either side uses the inbox as well when
+  the connection is struggling.
+
+**Relay servers.** `GET /v2/call/ice` answers `{iceServers, ttlSeconds}` in WebRTC's own shape, with keys that last a few
+hours. Two phones that can reach each other don't need them. It refuses with a `code`: 402 `plan` (calls are off for this
+inbox), 429 `limit` (too many today) or `minutes` (this month's are used up). An inbox's plan is the record `<tid>/plan`
+in `v2-state`, else `calls` in `v2-config`, else `{on: true, minutes: 0, icePerDay: 300}`, where 0 minutes is no limit.
+`GET /v2/usage` answers `{month, calls, minutes, plan}`.
+
+**The list.** When a call is over the relay phone files it: `POST /v2/relay/calls {items: [{call, at, secs, missed, e}]}`,
+with `e = seal(Kenc, JSON{num, name, conv?, out, ts, secs, how, home?, sim?, id}, "tr2:calls:" + call)` and `how` one of
+`answered`, `missed`, `declined`, `noanswer`, `busy`, `failed`. `at`, `secs` and `missed` are in the open, to sort, to add up
+the month, and to say "Missed call" in a web push. The server keeps each under `c:<at13>:<call>` for 400 days, once
+however often it's sent. Devices read `GET /v2/calls?before=` (`{items, more, seen}`), and hear of changes in the arrival
+log: `GET /v2/sync` adds `calls`, with new entries, `{k, gone}` for one taken off, `{k: "calls-cleared", upTo}` and
+`{k: "calls-seen", seenAt}`. `POST /v2/calls/seen {at}` says missed calls up to then were looked at, on any device, and
+`POST /v2/calls/clear {k} | {all: true}` takes calls off everywhere.
+
+**Whether it works** is in the relay phone's heartbeat: `calls {state, sims, voicemail}`. `state` is `ready`, or a code for
+what's missing (`off`, `android`, `no_phone`, `tor`, `plan`, `permission`, `access`, `shizuku_missing`, `shizuku_stopped`,
+`shizuku_ask`, `shizuku_old`, `helper_failed`, `starting`), which devices put in their own words. The answer carries `callsAllowed`. Open devices are rung when it changes.
+
+A call needs the phones to reach each other over UDP, so there are none while either connects through Tor.
+
 ## Devices
 
 Each device makes its own token: 32 random bytes, b64u (43 characters), sent as `x-relay-token`. The server keeps
@@ -339,12 +414,14 @@ With a token: `GET /v2/ping`, `GET /v2/ticket` (a realtime ticket for `tr2/<tid>
 `POST /v2/devices/name`, `POST /v2/devices/remove` (inbox devices), `GET /v2/media?p=`,
 `POST /v2/media/put|ticket|complete`.
 
+`POST /v2/call/signal`, `GET /v2/call/signal`, `GET /v2/call/ice`, `GET /v2/usage` (see *Calls*).
+
 Relay phone: `POST /v2/relay/ingest`, `GET /v2/relay/outbox`, `POST /v2/relay/outbox/result`, `POST /v2/relay/heartbeat`,
-`POST /v2/relay/merge`.
+`POST /v2/relay/merge`, `POST /v2/relay/calls`.
 
 Inbox devices: `GET /v2/inbox`, `GET /v2/thread`, `GET /v2/sync`, `POST /v2/send {conv, e, o, mt, media?, ne?}`, `POST /v2/read`,
 `POST /v2/filter {conv, filtered}`, `GET /v2/status`, `POST /v2/push/register`, `POST /v2/push/test`, `POST /v2/relay/wake`,
-`POST /v2/import` and `/v2/import/done` (moving a v1 inbox in).
+`POST /v2/import` and `/v2/import/done` (moving a v1 inbox in), `GET /v2/calls`, `POST /v2/calls/seen`, `POST /v2/calls/clear`.
 
 A conversation read anywhere (`POST /v2/read` from a device, or `reads` from the relay phone) puts a `seen` entry in the
 arrival log and rings the doorbell: `GET /v2/sync` then lists that conversation in `convs`, unread 0, with no message
@@ -372,7 +449,9 @@ preview}` instead of `text`, `sender`, `name`, `group` and the media details; co
 `v2-tenants`, `v2-devices` (by sha256 of the token; index by-tenant), `v2-offers` (by lookup, expires),
 `v2-wraps` (by tag), `v2-messages` (indexes by-conv `cv`, by-status `qs`), `v2-convs`, `v2-feed` (3 days),
 `v2-twins`, `v2-state` (relay heartbeat with index by-seen, viewer, epoch, wake, push subscriptions with the device
-that registered each, live invite, merged conversations).
+that registered each, live invite, merged conversations, up to when calls were looked at, the month's count of calls and
+minutes, the inbox's own plan), `v2-signals` (words of a call being set up, three minutes), `v2-calls` (400 days), and
+`v2-config` (not an inbox's: what every inbox may use).
 
 ## The Paigr app
 

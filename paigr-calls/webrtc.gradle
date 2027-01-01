@@ -1,0 +1,60 @@
+// The call library (WebRTC, BSD licence, built by the webrtc-sdk project) for an Android app in this repository.
+//
+// It comes from Maven Central as one file for every kind of phone. This takes out the processors the app is built for,
+// and, for the relay phone, the classes that would open a microphone and a speaker there: that app has its own in their
+// place, which take the sound of the call on its SIM (org/webrtc/audio in its source).
+//
+//   ext.webrtcWithout = [...]   classes to leave out, before applying this script
+//   ext.webrtcAbis = [...]      processors to keep
+
+def version = '150.7871.10'
+def leaveOut = project.hasProperty('webrtcWithout') ? project.property('webrtcWithout') : []
+def abis = project.hasProperty('webrtcAbis') ? (project.property('webrtcAbis') instanceof String ? project.property('webrtcAbis').split(',') as List : project.property('webrtcAbis')) : ['arm64-v8a', 'armeabi-v7a']
+
+configurations {
+    webrtcAar { canBeConsumed = false; transitive = false }
+}
+
+dependencies {
+    webrtcAar "io.github.webrtc-sdk:android:${version}@aar"
+}
+
+def unpacked = layout.buildDirectory.dir('webrtc/aar')
+def natives = layout.buildDirectory.dir('webrtc/jni')
+
+def unpack = tasks.register('webrtcUnpack', Sync) {
+    from({ zipTree(configurations.webrtcAar.singleFile) })
+    into unpacked
+}
+
+def jar = tasks.register('webrtcJar', Jar) {
+    dependsOn unpack
+    from({ zipTree(unpacked.get().file('classes.jar')) }) { exclude leaveOut }
+    archiveFileName = 'webrtc.jar'
+    destinationDirectory = layout.buildDirectory.dir('webrtc')
+}
+
+def libs = tasks.register('webrtcNatives', Sync) {
+    dependsOn unpack
+    from(unpacked.map { it.dir('jni') }) { include abis.collect { it + '/*.so' } }
+    into natives
+}
+
+android.sourceSets.main {
+    java.srcDir "${rootDir}/../paigr-calls/java"
+    assets.srcDir "${rootDir}/../paigr-calls/assets"   // the licences of what both apps include
+    jniLibs.srcDir natives
+}
+
+android.sourceSets.test.java.srcDir "${rootDir}/../paigr-calls/testjava"
+
+// Packed in the app's own file, which then downloads in a third of the space; Android unpacks it when installing.
+android.packaging.jniLibs.useLegacyPackaging = true
+
+tasks.configureEach { t ->
+    if (t.name ==~ /merge.*JniLibFolders/ || t.name ==~ /merge.*NativeLibs/) t.dependsOn libs
+}
+
+dependencies {
+    implementation files(jar)
+}

@@ -191,7 +191,7 @@ public class WizardActivity extends Activity {
         carry.sub("Any phone with Paigr. A basic phone still works for calls.");
         g.addView(carry.view);
         Ui.Row calls = ui.row(R.drawable.ic_forward, Ui.BRAND.hi, "Calls", null);
-        calls.sub("Your carrier forwards them. Step 4 sets that up.");
+        calls.sub("They come along over the internet, or your carrier forwards them. Step 4 sets that up.");
         g.addView(calls.view);
         col.addView(g, spaced());
     }
@@ -276,8 +276,16 @@ public class WizardActivity extends Activity {
     }
 
     private void forwarding(LinearLayout col) {
-        col.addView(title("Forward your calls"));
-        col.addView(para("Your carrier can ring the phone you carry instead."));
+        col.addView(title("Your calls"));
+        col.addView(para("Take them in Paigr: this phone passes them on, and the phone you carry needs only data."));
+        LinearLayout over = ui.group();
+        Ui.Row here = ui.row(R.drawable.ic_phone, Ui.BRAND.hi, "Calls in Paigr", v -> startActivity(new Intent(this, CallsActivity.class)));
+        here.sub(relay.prefs.calls() ? CallsActivity.words(CallDesk.get(this).state())[0] : "Off");
+        ui.endValue(here, relay.prefs.calls() ? "" : "Set up", true);
+        over.addView(here.view);
+        col.addView(over, spaced());
+        col.addView(sub("Or have your carrier forward them"));
+        col.addView(para("Your carrier rings the phone you carry instead of this one. It needs a number of its own. Use one or the other: forwarded calls never reach this phone."));
         col.addView(ui.primary("Open call settings", R.drawable.ic_forward, Ui.BRAND, v -> open(new Intent(TelecomManager.ACTION_SHOW_CALL_SETTINGS))), spaced());
         col.addView(hint("Choose Call forwarding, then Always forward, and enter the other phone's number."));
 

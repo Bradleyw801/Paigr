@@ -29,6 +29,10 @@ final class Sync {
          */
         default void onUnread(java.util.Map<String, Integer> unread) {
         }
+
+        /** Calls that ended since the last check, and up to when the list of calls has been looked at (0: no news of that). */
+        default void onCalls(List<CallList.Entry> ended, long seen) {
+        }
     }
 
     static final int FAST_SECONDS = 8;
@@ -63,12 +67,16 @@ final class Sync {
             if (!start.startsWith("f:")) throw new Hedy.ApiException(502, "the inbox did not say where its log starts");
             // The log is re-read a little before any cursor; what that turns up now is history, not news.
             JSONObject r = read(hedy, start, null, null);
+            ended.clear();
             relayState(r != null ? r.optJSONObject("relay") : inbox.optJSONObject("relay"));
             return interval();
         }
         List<JSONObject> incoming = new ArrayList<>();
         java.util.Map<String, Integer> unread = new java.util.HashMap<>();
+        ended.clear();
+        callsSeen = 0;
         JSONObject r = read(hedy, feed, incoming, unread);
+        if (!ended.isEmpty() || callsSeen > 0) listener.onCalls(new ArrayList<>(ended), callsSeen);
         // Read somewhere already by the time this phone heard of it: nothing to announce.
         incoming.removeIf(m -> Integer.valueOf(0).equals(unread.get(m.optString("conv", ""))));
         // A Filtered conversation (Messages' spam folder on the relay phone, or the owner's filing): nothing to announce
@@ -87,6 +95,24 @@ final class Sync {
         return interval();
     }
 
+    /** What the last read heard of calls. */
+    private final List<CallList.Entry> ended = new ArrayList<>();
+    private long callsSeen;
+
+    private void readCalls(JSONArray calls) {
+        Link l = link;
+        if (calls == null || l == null) return;
+        Opener o = new Opener(l);
+        for (int i = 0; i < calls.length(); i++) {
+            JSONObject c = calls.optJSONObject(i);
+            if (c == null) continue;
+            if ("calls-seen".equals(c.optString("k"))) callsSeen = Math.max(callsSeen, c.optLong("seenAt", 0));
+            else if ("calls-cleared".equals(c.optString("k"))) callsSeen = Math.max(callsSeen, c.optLong("upTo", 0));
+            CallList.Entry e = o.openCall(c);
+            if (e != null && prefs.newCall(e.k)) ended.add(e);
+        }
+    }
+
     /** Conversations the last read heard were under Filtered. */
     private final java.util.Set<String> filtered = new java.util.HashSet<>();
 
@@ -103,6 +129,7 @@ final class Sync {
                 if (now.startsWith("f:")) at = now;
                 break;
             }
+            readCalls(r.optJSONArray("calls"));
             JSONArray items = r.optJSONArray("items");
             // Each conversation's merge records, so a message sealed before two conversations became one still opens.
             java.util.Map<String, JSONArray> merged = new java.util.HashMap<>();

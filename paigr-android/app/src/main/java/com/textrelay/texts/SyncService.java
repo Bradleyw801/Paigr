@@ -37,6 +37,7 @@ public class SyncService extends Service {
     private Thread loop;
     private Doorbell doorbell;
     private volatile boolean running;
+    private boolean mayHear;
     private long wrapTried;
 
     /** The running service, for the keepalive and the network to poke; null while it isn't running. */
@@ -44,7 +45,7 @@ public class SyncService extends Service {
 
     static void start(Context context) {
         Intent intent = new Intent(context, SyncService.class);
-        if (Prefs.ALERT_OFF.equals(new Prefs(context).alertMode())) {
+        if (!new Prefs(context).listens()) {
             Keepalive.cancel(context);
             context.stopService(intent);
             return;
@@ -101,6 +102,14 @@ public class SyncService extends Service {
                 @Override
                 public void onUnread(java.util.Map<String, Integer> unread) {
                     n.unread(unread);
+                }
+
+                @Override
+                public void onCalls(java.util.List<CallList.Entry> ended, long seen) {
+                    CallNotes notes = Calls.get(context).notes;
+                    java.util.List<org.json.JSONObject> missed = CallList.missedOf(ended);
+                    if (!missed.isEmpty()) notes.missed(missed);
+                    if (seen > 0) notes.missedSeen(seen);
                 }
             });
         }
@@ -168,6 +177,8 @@ public class SyncService extends Service {
             public void onAvailable(Network n) {
                 Doorbell d = doorbell;
                 if (d != null) d.reconnect();
+                Calls c = Calls.made();
+                if (c != null) c.networkChanged();
                 wake();
             }
 
@@ -187,8 +198,19 @@ public class SyncService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Notification n = build(this);
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        Calls calls = Calls.get(this);
+        // A call answered in the phone's own Phone app never brings Paigr to the front, and Android gives the microphone
+        // in the background only to a service that was started with it while the person was looking.
+        if (!mayHear && Build.VERSION.SDK_INT >= 30 && App.visible() && calls.mayHear() && calls.phone.on()) mayHear = true;
+        if (Build.VERSION.SDK_INT >= 34 || mayHear) {
+            int type = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
+            try {
+                startForeground(NOTIFICATION_ID, n, type | (mayHear ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0));
+            } catch (RuntimeException e) {
+                if (!mayHear) throw e;
+                mayHear = false;
+                startForeground(NOTIFICATION_ID, n);
+            }
         } else {
             startForeground(NOTIFICATION_ID, n);
         }
@@ -212,13 +234,15 @@ public class SyncService extends Service {
             doorbell = new Doorbell(l != null ? l.server : p.server(), "inbox", new Doorbell.Listener() {
                 @Override
                 public void onRing(String type, org.json.JSONObject payload) {
-                    wake();
+                    if ("call".equals(type)) Calls.get(SyncService.this).rang(payload);
+                    else wake();
                 }
 
                 @Override
                 public void onStateChange(boolean connected) {
                     s.doorbellConnected = connected;
                     if (connected) wake();   // catch up on anything that arrived while the socket was down
+                    if (connected) Calls.get(SyncService.this).catchUp();
                 }
             }, tickets);
             doorbell.start();
@@ -241,6 +265,8 @@ public class SyncService extends Service {
             try {
                 Link l = prefs.link();
                 s.link = l;
+                // With the socket down, a call can only be found by asking.
+                if (l != null && !s.doorbellConnected && !Prefs.RING_OFF.equals(prefs.ringMode())) Calls.get(this).catchUp();
                 wait = s.checkOnce(l != null ? new Hedy(l) : new Hedy(prefs.server(), prefs.key())) * 1000L;
                 backoff = 2_000;
                 // The wrap for getting back in after a reinstall, if filing it failed when the link was made.

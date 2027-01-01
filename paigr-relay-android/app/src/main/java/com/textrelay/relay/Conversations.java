@@ -325,6 +325,11 @@ final class Conversations {
         return hit;
     }
 
+    /** The one-to-one conversation with this number, or null: whose thread a call belongs beside. */
+    synchronized String withPerson(String number) {
+        return withNumber(Store.key(number), null);
+    }
+
     /** The one conversation started from the inbox with exactly this person, or null. */
     private String startedWith(List<String> keys) {
         if (keys.size() != 1) return null;

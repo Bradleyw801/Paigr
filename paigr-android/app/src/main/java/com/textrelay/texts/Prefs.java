@@ -277,6 +277,72 @@ final class Prefs {
     }
 
     /** "normal" (sound, vibration, pop-up), "quiet" (listed in the shade, nothing else) or "off" (no notifications). */
+    static final String RING_ON = "ring", RING_SILENT = "silent", RING_OFF = "off";
+
+    /** What a call coming in does on this phone: rings, only shows, or nothing. Until chosen: rings, unless alerts are off altogether. */
+    String ringMode() {
+        return sp.getString("ring_mode", ALERT_OFF.equals(alertMode()) ? RING_OFF : RING_ON);
+    }
+
+    void setRingMode(String mode) {
+        sp.edit().putString("ring_mode", mode).apply();
+    }
+
+    /** Whether there's anything to listen for while the app is closed: texts to announce, or calls to ring for. */
+    boolean listens() {
+        return !ALERT_OFF.equals(alertMode()) || !RING_OFF.equals(ringMode());
+    }
+
+    /** Calls ring in, and can be made from, the phone's own Phone app (PhoneApp). */
+    boolean phoneApp() {
+        return sp.getBoolean("phone_app", false);
+    }
+
+    void setPhoneApp(boolean on) {
+        sp.edit().putBoolean("phone_app", on).apply();
+    }
+
+    /** Whether Android was asked for the microphone before: it asks twice and then never again. */
+    boolean askedMicrophone() {
+        return sp.getBoolean("asked_mic", false);
+    }
+
+    void setAskedMicrophone() {
+        sp.edit().putBoolean("asked_mic", true).apply();
+    }
+
+    /** Which of the relay phone's SIMs calls from here go out on: 1, 2, or 0 for its own choice. */
+    int callSim() {
+        return sp.getInt("call_sim", 0);
+    }
+
+    void setCallSim(int sim) {
+        sp.edit().putInt("call_sim", sim).apply();
+    }
+
+    /** Missed calls the notification tells of, oldest first (CallNotes). */
+    org.json.JSONArray missedCalls() {
+        try {
+            return new org.json.JSONArray(sp.getString("missed_calls", "[]"));
+        } catch (org.json.JSONException e) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    void setMissedCalls(org.json.JSONArray all) {
+        sp.edit().putString("missed_calls", all.toString()).apply();
+    }
+
+    /** True the first time it's asked about a finished call: the log is read a little further back than where it was left. */
+    synchronized boolean newCall(String k) {
+        java.util.List<String> had = new java.util.ArrayList<>(java.util.Arrays.asList(sp.getString("calls_seen", "").split(" ")));
+        if (had.contains(k)) return false;
+        had.add(k);
+        while (had.size() > 60) had.remove(0);
+        sp.edit().putString("calls_seen", String.join(" ", had).trim()).apply();
+        return true;
+    }
+
     String alertMode() {
         String m = sp.getString("alert_mode", ALERT_NORMAL);
         return ALERT_QUIET.equals(m) || ALERT_OFF.equals(m) ? m : ALERT_NORMAL;

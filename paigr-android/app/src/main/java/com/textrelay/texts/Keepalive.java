@@ -61,7 +61,7 @@ public final class Keepalive extends BroadcastReceiver {
         }
         if (!ACTION.equals(intent.getAction())) return;
         Prefs prefs = new Prefs(context);
-        if (!prefs.paired() || Prefs.ALERT_OFF.equals(prefs.alertMode())) return;
+        if (!prefs.paired() || !prefs.listens()) return;
         schedule(context);
         SyncService.nudge(context);
     }

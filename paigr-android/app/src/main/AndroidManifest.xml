@@ -15,6 +15,23 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
+    <!-- Calls through the relay phone: this phone's own microphone, speaker and headsets. Asked for with the first call. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <!-- A ringing call opens over the lock screen. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Only for calls in the phone's own Phone app, when that's turned on: whether Android lists Paigr as a calling
+         account, and starting a call there. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+
     <!-- Whether Orbot is installed, for "Connect through Tor". -->
     <queries>
         <package android:name="org.torproject.android" />
@@ -42,6 +59,34 @@
             </intent-filter>
         </activity>
 
+        <!-- A phone number tapped in another app, to call through the relay phone: off until that phone carries calls
+             (Calls.takeNumbers). It doesn't make Paigr the phone's Phone app, or one that could be picked as such. -->
+        <activity-alias
+            android:name=".PhoneNumbers"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tel" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- A call, over the lock screen too. In a task of its own, so leaving it goes back to what was there before. -->
+        <activity
+            android:name=".CallActivity"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.textrelay.texts.call"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode" />
+
         <!-- The web page, for a phone still on the first version's inbox: it moves that inbox into a private one. -->
         <activity
             android:name=".WebActivity"
@@ -61,10 +106,30 @@
         <service
             android:name=".SyncService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a connection to the user's own message inbox so new texts arrive as notifications on a phone without Google services." />
+        </service>
+
+        <!-- While a call is on: keeps the microphone when the person looks at something else. -->
+        <service
+            android:name=".CallService"
+            android:exported="false"
+            android:foregroundServiceType="phoneCall|microphone" />
+
+        <receiver
+            android:name=".CallNotes$Actions"
+            android:exported="false" />
+
+        <!-- Paigr as one of Android's calling accounts, for whoever wants calls in the phone's own Phone app. -->
+        <service
+            android:name=".PhoneLine"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
         </service>
 
         <!-- The quarter-hourly alarm that keeps the listener alive (Keepalive). -->

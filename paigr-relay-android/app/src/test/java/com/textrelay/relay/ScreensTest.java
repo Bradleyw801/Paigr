@@ -178,7 +178,7 @@ public class ScreensTest {
     }
 
     /** All of a scrolling screen, top to bottom. */
-    private static void full(Activity a, String name) throws Exception {
+    static void full(Activity a, String name) throws Exception {
         settle();
         ScrollView scroll = firstScroll(a.findViewById(android.R.id.content));
         assertNotNull(scroll);

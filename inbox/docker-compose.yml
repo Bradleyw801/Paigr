@@ -9,6 +9,9 @@ services:
     restart: unless-stopped
     environment:
       TOR: "1"
+      # For calls away from home, a TURN server of your own (see README.md, Calls):
+      # TURN_URLS: "turn:turn.example.com:3478"
+      # TURN_SECRET: "the same secret as in its turnserver.conf"
     volumes:
       - paigr-data:/data
 

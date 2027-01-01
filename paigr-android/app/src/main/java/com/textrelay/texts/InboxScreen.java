@@ -2,12 +2,7 @@ package com.textrelay.texts;
 
 import android.content.Context;
 import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
-import android.graphics.drawable.LayerDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -45,6 +40,8 @@ final class InboxScreen extends Screen {
     private final TextView bannerText;
     private final TextView bannerAction;
     private final FrameLayout more;
+    private final FrameLayout gear;
+    private final Tabs tabs;
     private final LinearLayout power;
     final ListView list;
     /** New message, over the list's bottom corner. */
@@ -68,12 +65,8 @@ final class InboxScreen extends Screen {
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.setPadding(ui.dp(16), 0, ui.dp(6), 0);
         titleRow.setMinimumHeight(ui.dp(58));
-        TextView title = ui.label("Paigr", 27f, Ui.BLACK, ui.text);
-        title.setLetterSpacing(-0.025f);
-        title.setSingleLine(true);
-        // On a narrow screen the chip and three buttons leave the title little room: it shrinks before it wraps.
-        title.setAutoSizeTextTypeUniformWithConfiguration(18, 27, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-        titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tabs = new Tabs(a, false);
+        titleRow.addView(tabs.view, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         chip = new LinearLayout(a);
         chip.setGravity(Gravity.CENTER_VERTICAL);
@@ -93,7 +86,8 @@ final class InboxScreen extends Screen {
         titleRow.addView(ui.iconButton(R.drawable.ic_search, "Search", ui.text, v -> startSearch(0)));
         more = ui.iconButton(R.drawable.ic_more, "More", ui.text, v -> moreMenu(v));
         titleRow.addView(more);
-        titleRow.addView(ui.iconButton(R.drawable.ic_gear, "Settings", ui.text, v -> a.openSettings()));
+        gear = ui.iconButton(R.drawable.ic_gear, "Settings", ui.text, v -> a.openSettings());
+        titleRow.addView(gear);
         header.addView(titleRow);
 
         searchRow = new LinearLayout(a);
@@ -268,6 +262,10 @@ final class InboxScreen extends Screen {
             inbox.markAllRead();
             a.say(n == 1 ? "1 conversation marked read." : n + " conversations marked read.", 2000);
         }));
+        if (gear.getVisibility() != View.VISIBLE) menu.addView(action(R.drawable.ic_gear, "Settings", true, () -> {
+            pop.dismiss();
+            a.openSettings();
+        }));
         pop.showAsDropDown(anchor, -ui.dp(120), -ui.dp(6));
         menu.getChildAt(0).requestFocus();
     }
@@ -279,6 +277,10 @@ final class InboxScreen extends Screen {
         menu.addView(action(R.drawable.ic_check, c.unread > 0 ? "Mark as read" : "Read", c.unread > 0, () -> {
             pop.dismiss();
             inbox.markRead(c.conv, true);
+        }));
+        if (!c.group && CallWords.ready(inbox.relay)) menu.addView(action(R.drawable.ic_call, "Call", true, () -> {
+            pop.dismiss();
+            a.call("", c.name, c.conv);
         }));
         int n = unreadConversations();
         if (n > (c.unread > 0 && !c.filtered ? 1 : 0)) menu.addView(action(R.drawable.ic_done_all, "Mark all as read", true, () -> {
@@ -300,49 +302,6 @@ final class InboxScreen extends Screen {
         menu.getChildAt(0).requestFocus();
     }
 
-    private PopupWindow popup() {
-        LinearLayout menu = new LinearLayout(a);
-        menu.setOrientation(LinearLayout.VERTICAL);
-        menu.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
-        menu.setBackground(ui.rounded(ui.dark ? ui.surface2 : ui.surface, 16));
-        menu.setElevation(ui.dp(8));
-        PopupWindow pop = new PopupWindow(menu, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        pop.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-        pop.setElevation(ui.dp(8));
-        return pop;
-    }
-
-    private View action(int icon, String label, boolean enabled, Runnable onClick) {
-        TextView t = ui.label(label, 15f, Ui.BOLD, enabled ? ui.text : ui.text3);
-        Drawable d = a.getDrawable(icon).mutate();
-        d.setTint(enabled ? ui.text2 : ui.text3);
-        d.setBounds(0, 0, ui.dp(19), ui.dp(19));
-        t.setCompoundDrawablesRelative(d, null, null, null);
-        t.setCompoundDrawablePadding(ui.dp(12));
-        t.setPadding(ui.dp(12), ui.dp(11), ui.dp(18), ui.dp(11));
-        t.setBackground(ui.pressable(12));
-        t.setFocusable(enabled);
-        t.setClickable(enabled);
-        t.setEnabled(enabled);
-        t.setContentDescription(label);
-        if (enabled) t.setOnClickListener(v -> onClick.run());
-        return t;
-    }
-
-    /** The highlight a row gets: a ripple under a finger, a filled bar for a keypad's arrows. */
-    private Drawable selector() {
-        StateListDrawable keys = new StateListDrawable();
-        GradientDrawable fill = ui.rounded(ui.dark ? ui.surface : ui.surface2, 16);
-        GradientDrawable bar = ui.rounded(ui.text, 2);
-        LayerDrawable focused = new LayerDrawable(new Drawable[] { new InsetDrawable(fill, ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2)),
-                new InsetDrawable(bar, ui.dp(8), ui.dp(16), 0, ui.dp(16)) });
-        focused.setLayerWidth(1, ui.dp(3));
-        focused.setLayerGravity(1, Gravity.START | Gravity.FILL_VERTICAL);
-        keys.addState(new int[] { android.R.attr.state_focused }, focused);
-        keys.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
-        return new LayerDrawable(new Drawable[] { ui.pressable(0), keys });
-    }
-
     @Override
     void insets(int top, int bottom, boolean keyboard) {
         header.setPadding(0, top, 0, 0);
@@ -357,6 +316,7 @@ final class InboxScreen extends Screen {
         inbox.view = "inbox";
         render();
         relay();
+        tabs();
         powerBanner();
         if (!list.hasFocus() && !search.hasFocus()) list.requestFocus();
     }
@@ -365,7 +325,7 @@ final class InboxScreen extends Screen {
     void powerBanner() {
         android.os.PowerManager pm = a.getSystemService(android.os.PowerManager.class);
         boolean exempt = pm == null || pm.isIgnoringBatteryOptimizations(a.getPackageName());
-        boolean show = !exempt && a.prefs.paired() && !Prefs.ALERT_OFF.equals(a.prefs.alertMode()) && !a.prefs.powerSnoozed();
+        boolean show = !exempt && a.prefs.paired() && a.prefs.listens() && !a.prefs.powerSnoozed();
         power.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
@@ -386,6 +346,14 @@ final class InboxScreen extends Screen {
     void changed(int what, boolean end) {
         if ((what & Inbox.LIST) != 0) render();
         if ((what & Inbox.RELAY) != 0) relay();
+        if ((what & (Inbox.CALLS | Inbox.RELAY | Inbox.LIST)) != 0) tabs();
+    }
+
+    /** With calls there are two lists, and less room beside their names: Settings moves into the menu. */
+    private void tabs() {
+        boolean both = tabs.refresh();
+        gear.setVisibility(both ? View.GONE : View.VISIBLE);
+        chipText.setVisibility(both && a.getResources().getConfiguration().screenWidthDp < 360 ? View.GONE : View.VISIBLE);
     }
 
     @Override
@@ -400,6 +368,13 @@ final class InboxScreen extends Screen {
     /** Typing on a hardware keyboard searches. */
     @Override
     boolean typed(KeyEvent e) {
+        if (!search.hasFocus() && tabs.on()) {
+            // To the calls and back, as a keypad phone's lists go; and its green key opens them.
+            if (e.getKeyCode() == KeyEvent.KEYCODE_CALL || e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT && list.hasFocus()) {
+                a.showCalls();
+                return true;
+            }
+        }
         int c = printable(e);
         if (c == 0 || search.hasFocus()) return false;
         startSearch(c);

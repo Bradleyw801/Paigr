@@ -175,19 +175,26 @@ final class Relay {
             doorbell = new Doorbell(l != null ? l.server : prefs.server(), l != null ? "private" : "outbox", new Doorbell.Listener() {
                 @Override
                 public void onRing(String type, JSONObject payload) {
+                    if ("call".equals(type)) {
+                        CallDesk.get(context).rang(payload);   // about a call being set up: nothing for the outbox
+                        return;
+                    }
                     if ("reconnect".equals(type)) checkWake(payload.optLong("at", 0), payload.optString("kind", "reconnect"), true);
                     wakePoller();
                 }
 
                 @Override
                 public void onStateChange(boolean connected) {
-                    if (connected) wakePoller();
+                    if (!connected) return;
+                    wakePoller();
+                    if (prefs.calls()) CallDesk.get(context).catchUp();   // what was said while the line was down
                 }
             }, tickets);
             doorbell.start();
         }
         storeSync.start();
         historySync.resume();
+        CallDesk.get(context).refresh();
     }
 
     synchronized void stopPoller() {
@@ -209,6 +216,19 @@ final class Relay {
     void wakePoller() {
         Poller p = poller;
         if (p != null) p.wake();
+    }
+
+    /** Somebody wants the inbox told how this phone is: asked for while a check-in is on its way, another follows it. */
+    private volatile boolean checkInWanted = true;
+
+    /** Checks in now instead of at the next minute. */
+    void checkIn() {
+        checkInWanted = true;
+        wakePoller();
+    }
+
+    boolean checkInDue() {
+        return checkInWanted || System.currentTimeMillis() - lastHeartbeat > 60_000;
     }
 
     boolean doorbellConnected() {
@@ -245,8 +265,7 @@ final class Relay {
         background("relay-refresh", () -> {
             rescan(resend);
             storeSync.request(window, resend);
-            lastHeartbeat = 0;
-            wakePoller();
+            checkIn();
         });
     }
 
@@ -267,8 +286,7 @@ final class Relay {
             storeSync.start();
             rescan(true);
             storeSync.request(StoreSync.DAYS_7, true);
-            lastHeartbeat = 0;
-            wakePoller();
+            checkIn();
         });
     }
 
@@ -1430,7 +1448,7 @@ final class Relay {
     private synchronized void restartConnections() {
         boolean wasRunning = poller != null;
         stopPoller();
-        lastHeartbeat = 0;
+        checkInWanted = true;
         if (wasRunning || prefs.configured()) startPoller();
     }
 
@@ -1482,6 +1500,7 @@ final class Relay {
     }
 
     void heartbeat(Hedy hedy) throws IOException {
+        checkInWanted = false;   // whatever changes from here on is for the next one
         int battery = -1;
         boolean charging = false;
         try {
@@ -1515,8 +1534,20 @@ final class Relay {
                 "device", phoneTag(),
                 "store", Json.obj("allowed", storeSync.allowed(), "lastScan", storeSync.lastScan, "history", historySync.status()),
                 "note", Text.clip(problem, 200));
-        JSONObject r = hedy.heartbeat(body);
+        boolean own = prefs.link() != null;
+        if (own) put(body, "calls", CallDesk.get(context).about());
+        JSONObject r;
+        try {
+            r = hedy.heartbeat(body);
+        } catch (IOException e) {
+            checkInWanted = true;
+            throw e;
+        }
         lastHeartbeat = System.currentTimeMillis();
+        if (own) {
+            CallDesk.get(context).heartbeatSaid(r);
+            CallDesk.get(context).sendRecords();
+        }
         checkWake(r.optLong("wake", 0), r.optString("wakeKind", "reconnect"), false);
     }
 

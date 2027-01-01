@@ -1,7 +1,7 @@
 // Sets up a private inbox on a running test/serve.js the way two real phones would (the relay phone asks, a Texts
 // device creates the inbox), then has the "relay phone" file a few conversations: texts both ways, a group, pictures,
 // a reply that failed. Prints the inbox device's link as JSON, for the Texts app's own tests and screenshots.
-//   node test/seed-native.js http://127.0.0.1:8899 [demo|empty]
+//   node test/seed-native.js http://127.0.0.1:8899 [demo|calls|empty]      (calls: the demo, and a relay phone that carries calls)
 const zlib = require("zlib");
 const TR2 = require("../web/tr2.js");
 
@@ -112,7 +112,7 @@ function picture(w, h, a, b) {
     return conv;
   }
 
-  if (SCENARIO === "demo") {
+  if (SCENARIO === "demo" || SCENARIO === "calls") {
     await say("c-maya", "Maya Chen", false, [
       { at: now - 26 * hour, text: "Look what I found at the market" , read: true },
       { at: now - 26 * hour + 20000, pic: [480, 360], colors: [[246, 160, 92], [92, 64, 160]], read: true },
@@ -160,7 +160,27 @@ function picture(w, h, a, b) {
   }
   let extra = {};
   if (SCENARIO === "dishonest") extra = await dishonest(keys, tid, R);
+  if (SCENARIO === "calls") {
+    const calls = [
+      { num: "+18015550142", name: "Maya Chen", of: "c-maya", out: false, at: now - 3 * day - 2 * hour, secs: 754, how: "answered" },
+      { num: "8015550177", name: "", out: true, at: now - 2 * day, secs: 0, how: "noanswer" },
+      { num: "+18015550142", name: "Maya Chen", of: "c-maya", out: true, at: now - 26 * hour, secs: 61, how: "answered", home: true },
+      { num: "", name: "", out: false, at: now - 5 * hour, secs: 0, how: "missed" },
+      { num: "8015550177", name: "", out: false, at: now - 90 * min, secs: 0, how: "missed" },
+      { num: "8015550177", name: "", out: false, at: now - 80 * min, secs: 0, how: "missed" },
+      { num: "+18015550142", name: "Maya Chen", of: "c-maya", out: false, at: now - 42 * min, secs: 245, how: "answered" }
+    ];
+    const items = [];
+    for (const c of calls) {
+      const id = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex");
+      const conv = c.of ? await TR2.convId(keys, c.of) : undefined;
+      items.push({ call: id, at: Math.floor(c.at), secs: c.secs, missed: c.how === "missed",
+        e: await TR2.sealJson(keys.enc, { num: c.num, name: c.name, conv, out: c.out, ts: Math.floor(c.at), secs: c.secs, how: c.how, home: c.home, id }, "tr2:calls:" + id) });
+    }
+    await call("/v2/relay/calls", { headers: R, body: { items } });
+  }
   await call("/v2/relay/heartbeat", { headers: R, body: {
+    calls: SCENARIO === "calls" ? { state: "ready", sims: 1, voicemail: true } : undefined,
     listening: true, battery: 84, charging: true, replyable: 6, lastRelayed: now - 6 * min, queued: 0,
     smsFallback: true, mmsMax: 1_000_000 - 3072, imageReply: false,   // a file goes as MMS of under a megabyte; a picture is shrunk
     sn: await TR2.sealJson(keys.enc, { note: "", model: "Example Phone 2" }, TR2.AAD.note),

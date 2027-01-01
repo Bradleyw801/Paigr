@@ -10,8 +10,10 @@ const pushes = [];
 const files = new Map();
 const tickets = [];
 const issued = [];
+const ices = [];
 const base = {
   data,
+  rtc: { iceServers: async (o) => { ices.push(o); return { iceServers: [{ urls: ["turn:turn.example:3478"], username: "u" + ices.length, credential: "c" }], ttlSeconds: o.ttlSeconds, source: "test", reason: null }; } },
   realtime: {
     publish: async (ch, p, o) => rings.push([ch, o.type, p]),
     issueTicket: async (ch) => { issued.push(ch); return { ticket: "rt-" + issued.length, webSocketUrl: "wss://realtime.example/prod" }; }
@@ -67,4 +69,4 @@ function caller2(fnFile) {
     return Object.assign({ _status: r.status }, r.body);
   };
 }
-module.exports = { caller, caller2, col, rings, pushes, hooks, files, tickets, issued, base, load };
+module.exports = { caller, caller2, col, rings, pushes, hooks, files, tickets, issued, ices, base, load };

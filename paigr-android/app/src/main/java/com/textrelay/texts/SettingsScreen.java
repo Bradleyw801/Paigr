@@ -45,6 +45,12 @@ final class SettingsScreen extends Screen {
     private final Ui.Row batteryRow;
     private final LinearLayout devices;
     private final TextView devicesNote;
+    private final TextView callsHead;
+    private final LinearLayout callsGroup;
+    private final Ui.Row callsRow, micRow, needRow, accountsRow;
+    private final LinearLayout ringBox, phoneBox;
+    private final Ui.Segmented ring, phoneApp;
+    private final TextView ringSub, phoneSub;
     private final Ui.Segmented tor;
     private final TextView torSub;
     private final Ui.Row orbotRow;
@@ -123,12 +129,9 @@ final class SettingsScreen extends Screen {
         LinearLayout alertBox = choiceBox(R.drawable.ic_bell, ui.warn, "New texts");
         alert = ui.segmented(new String[] { "Sound", "Silent", "Off" }, new String[] { Prefs.ALERT_NORMAL, Prefs.ALERT_QUIET, Prefs.ALERT_OFF }, v -> {
             a.prefs.setAlertMode(v);
-            if (Prefs.ALERT_OFF.equals(a.prefs.alertMode())) {
-                SyncService.stop(a);
-                SyncService.notifier(a).clearAll();
-            } else if (a.prefs.paired()) {
-                SyncService.start(a);
-            }
+            if (Prefs.ALERT_OFF.equals(a.prefs.alertMode())) SyncService.notifier(a).clearAll();
+            if (!a.prefs.listens()) SyncService.stop(a);
+            else if (a.prefs.paired()) SyncService.start(a);
             refresh();
         });
         alertBox.addView(alert.view, segmentParams());
@@ -162,6 +165,44 @@ final class SettingsScreen extends Screen {
         batteryRow.sub("So texts keep arriving when the phone is idle");
         notes.addView(batteryRow.view);
         body.addView(notes);
+
+        // ---- calls
+        callsHead = ui.section("Calls");
+        body.addView(callsHead);
+        callsGroup = ui.group();
+        callsRow = ui.row(R.drawable.ic_call, ui.ok, "Calls", v -> report());
+        callsGroup.addView(callsRow.view);
+        ringBox = choiceBox(R.drawable.ic_bell, ui.warn, "When someone calls");
+        ring = ui.segmented(new String[] { "Ring", "Silent", "Off" }, new String[] { Prefs.RING_ON, Prefs.RING_SILENT, Prefs.RING_OFF }, v -> {
+            a.prefs.setRingMode(v);
+            if (a.prefs.listens()) SyncService.start(a);
+            else SyncService.stop(a);
+            refresh();
+        });
+        ringBox.addView(ring.view, segmentParams());
+        ringSub = ui.label("", 13f, Ui.BODY, ui.text3);
+        ringSub.setPadding(ui.dp(2), ui.dp(8), 0, 0);
+        ringBox.addView(ringSub);
+        callsGroup.addView(ringBox);
+        micRow = ui.row(R.drawable.ic_mic, ui.warn, "Allow the microphone", v -> a.askMicrophone());
+        micRow.sub("So you can answer and make calls");
+        callsGroup.addView(micRow.view);
+        needRow = ui.row(R.drawable.ic_alert, ui.warn, "", v -> {
+            CallsScreen.NotificationsNeeded n = CallsScreen.NotificationsNeeded.of(a, Calls.get(a));
+            if (n != null) n.then.run();
+        });
+        callsGroup.addView(needRow.view);
+        phoneBox = choiceBox(R.drawable.ic_phone, Ui.BRAND.hi, "Use this phone's Phone app");
+        phoneApp = ui.segmented(new String[] { "Off", "On" }, new String[] { "off", "on" }, v -> phoneApp("on".equals(v)));
+        phoneBox.addView(phoneApp.view, segmentParams());
+        phoneSub = ui.label("", 13f, Ui.BODY, ui.text3);
+        phoneSub.setPadding(ui.dp(2), ui.dp(8), 0, 0);
+        phoneBox.addView(phoneSub);
+        callsGroup.addView(phoneBox);
+        accountsRow = ui.row(R.drawable.ic_gear, ui.warn, "Turn Paigr on in Android", v -> a.tryStart(PhoneApp.settings()));
+        accountsRow.sub("In the list of calling accounts that opens");
+        callsGroup.addView(accountsRow.view);
+        body.addView(callsGroup);
 
         // ---- how this phone reaches the inbox
         body.addView(ui.section("Connection"));
@@ -253,13 +294,78 @@ final class SettingsScreen extends Screen {
 
     @Override
     void changed(int what, boolean end) {
-        if ((what & Inbox.RELAY) != 0) relay();
+        if ((what & Inbox.RELAY) != 0) {
+            relay();
+            calls();
+        }
     }
 
     void refresh() {
         relay();
         notifications();
+        calls();
         connection();
+    }
+
+    // ------------------------------------------------------------------ calls
+
+    private void calls() {
+        Model.Relay r = inbox.relay;
+        boolean there = r != null && !r.calls.isEmpty();
+        boolean used = CallWords.used(r), ready = CallWords.ready(r), tor = a.prefs.tor();
+        callsHead.setVisibility(there ? View.VISIBLE : View.GONE);
+        callsGroup.setVisibility(there ? View.VISIBLE : View.GONE);
+        if (!there) return;
+        int color = ready && !tor ? ui.ok : used ? ui.warn : ui.text3;
+        callsRow.title.setText(tor ? "No calls through Tor" : ready ? "Calls are ready" : used ? "Calls don't work right now" : "Calls are off");
+        callsRow.sub(tor ? "Turn it off below to ring and call here." : ready ? "They ring here, and go out on your relay phone's number." : CallWords.problem(r));
+        callsRow.icon.setBackground(ui.rounded(ui.chipBg(color), 9));
+        ((android.widget.ImageView) callsRow.icon.getChildAt(0)).setImageTintList(android.content.res.ColorStateList.valueOf(color));
+        Calls c = Calls.get(a);
+        String mode = a.prefs.ringMode();
+        ui.select(ring, mode);
+        ringSub.setText(Prefs.RING_OFF.equals(mode) ? "Calls don't show up here. You can still make them." : Prefs.RING_SILENT.equals(mode) ? "They show up without a sound." : "This phone's own ringtone, and its buzz.");
+        ringBox.setVisibility(used ? View.VISIBLE : View.GONE);
+        micRow.view.setVisibility(used && !c.mayHear() ? View.VISIBLE : View.GONE);
+        CallsScreen.NotificationsNeeded need = CallsScreen.NotificationsNeeded.of(a, c);
+        needRow.view.setVisibility(used && need != null ? View.VISIBLE : View.GONE);
+        if (need != null) needRow.title.setText(need.say);
+        boolean on = a.prefs.phoneApp(), enabled = on && c.phone.enabled();
+        phoneBox.setVisibility(used && c.phone.possible() ? View.VISIBLE : View.GONE);
+        ui.select(phoneApp, on ? "on" : "off");
+        phoneSub.setText(!on ? "Calls ring in the Phone app instead of here, with this phone's own answer and hang-up keys, and the Phone app can call through Paigr."
+                : enabled ? "Calls ring in the Phone app. To call from it, pick Paigr when it asks which account to use. After a restart, open Paigr once so it may use the microphone."
+                : "One more step: Android wants to hear it from you.");
+        accountsRow.view.setVisibility(used && on && c.phone.permitted() && !enabled ? View.VISIBLE : View.GONE);
+    }
+
+    private void phoneApp(boolean on) {
+        PhoneApp p = Calls.get(a).phone;
+        p.setOn(on);
+        if (on && !p.permitted()) a.askPhone();
+        else if (on && !p.enabled()) a.tryStart(PhoneApp.settings());
+        if (a.prefs.listens()) SyncService.start(a);   // so it may use the microphone for a call answered there
+        calls();
+    }
+
+    /** Android answered about the phone permissions the Phone app's calls need. */
+    void phonePermission() {
+        PhoneApp p = Calls.get(a).phone;
+        if (!p.permitted()) {
+            p.setOn(false);
+            a.say("Without that, calls stay in Paigr.", 3_000);
+        } else if (!p.enabled()) a.tryStart(PhoneApp.settings());
+        calls();
+    }
+
+    /** What calls are like on this phone, to paste to whoever is helping: no numbers and no names in it. */
+    private void report() {
+        android.content.ClipboardManager cm = a.getSystemService(android.content.ClipboardManager.class);
+        if (cm == null) return;
+        Model.Relay r = inbox.relay;
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Paigr calls", "Paigr " + MainActivity.VERSION + "\nrelay phone: " + (r == null ? "unknown" : r.calls + ", " + r.sims + " SIM")
+                + "\n" + Calls.get(a).report()));
+        a.say("Copied a report about calls, without numbers or names.", 3_000);
     }
 
     /** Whether Tor is on, and running: the answer comes from Tor's port on this phone, off the main thread. */
@@ -294,7 +400,7 @@ final class SettingsScreen extends Screen {
     /** Connections made the old way go: the inbox's, and the background checks'. */
     private void reconnect() {
         if (inbox.isVisible()) inbox.startSync();
-        if (a.prefs.paired() && !Prefs.ALERT_OFF.equals(a.prefs.alertMode())) {
+        if (a.prefs.paired() && a.prefs.listens()) {
             SyncService.stop(a);
             SyncService.start(a);
         }
@@ -351,7 +457,7 @@ final class SettingsScreen extends Screen {
         boolean hidden = SyncService.statusHidden(a);
         ui.select(status, hidden ? "hidden" : "shown");
         statusSub.setText(hidden ? "Turned off in Android's settings. Paigr still listens." : "Android shows it while Paigr listens for texts.");
-        statusBox.setVisibility(Prefs.ALERT_OFF.equals(mode) ? View.GONE : View.VISIBLE);
+        statusBox.setVisibility(a.prefs.listens() ? View.VISIBLE : View.GONE);
         NotificationManager nm = a.getSystemService(NotificationManager.class);
         boolean allowed = nm.areNotificationsEnabled();
         allowRow.view.setVisibility(allowed ? View.GONE : View.VISIBLE);
@@ -367,7 +473,7 @@ final class SettingsScreen extends Screen {
                 : "Android's setting for \"New texts\" has no pop-up" + (importance < NotificationManager.IMPORTANCE_DEFAULT ? " or sound" : "") + ". Tap to change it.");
         testRow.view.setVisibility(allowed && !Prefs.ALERT_OFF.equals(mode) ? View.VISIBLE : View.GONE);
         boolean exempt = a.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(a.getPackageName());
-        batteryRow.view.setVisibility(exempt || Prefs.ALERT_OFF.equals(mode) ? View.GONE : View.VISIBLE);
+        batteryRow.view.setVisibility(exempt || !a.prefs.listens() ? View.GONE : View.VISIBLE);
     }
 
     private void loadDevices() {

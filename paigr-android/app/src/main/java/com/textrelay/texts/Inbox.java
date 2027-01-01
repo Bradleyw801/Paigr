@@ -36,7 +36,7 @@ import java.util.concurrent.ThreadFactory;
  */
 final class Inbox {
     interface Listener {
-        /** What changed: some of LIST, THREAD, RELAY. `end`: a thread should show its newest message. */
+        /** What changed: some of LIST, THREAD, RELAY, CALLS. `end`: a thread should show its newest message. */
         void changed(int what, boolean end);
 
         /** This phone isn't in its inbox any more (or was unlinked here); `message` says why, or is empty. */
@@ -52,7 +52,7 @@ final class Inbox {
         void conversationMoved(String into);
     }
 
-    static final int LIST = 1, THREAD = 2, RELAY = 4;
+    static final int LIST = 1, THREAD = 2, RELAY = 4, CALLS = 8;
     static final long SYNC_MS = 5_000;
     static final long SYNC_CONNECTED_MS = 20_000;
     static final long RELAY_OFFLINE_MS = 10 * 60_000L;
@@ -123,6 +123,8 @@ final class Inbox {
     private String pageNeeded;
     /** Rows written here and not yet handed to the inbox, kept on this phone across a restart. */
     final Outbox outbox;
+    /** The relay phone's calls. */
+    final CallList calls = new CallList(this);
 
     private Inbox(Context app) {
         this.app = app;
@@ -163,7 +165,7 @@ final class Inbox {
     private int gen;
 
     /** Runs `work` on a background thread and `then` with its result on the main thread, for the same inbox only. */
-    private <T> void run(Work<T> work, Done<T> then, Failed failed) {
+    <T> void run(Work<T> work, Done<T> then, Failed failed) {
         runOn(io, work, then, failed);
     }
 
@@ -250,6 +252,7 @@ final class Inbox {
         complete.clear();
         pendingOut.clear();
         unsent.clear();
+        calls.clear();
         feed = null;
         epoch = null;
         relay = null;
@@ -370,6 +373,10 @@ final class Inbox {
             @Override
             public void onRing(String type, JSONObject payload) {
                 ringsHeard++;
+                if ("call".equals(type)) {   // about one that's coming in or on: nothing to fetch
+                    Calls.get(app).rang(payload);
+                    return;
+                }
                 main.post(() -> {
                     lastRing = System.currentTimeMillis();
                     sync();
@@ -378,6 +385,7 @@ final class Inbox {
 
             @Override
             public void onStateChange(boolean connected) {
+                if (connected) Calls.get(app).catchUp();
                 if (connected) main.post(() -> {
                     lastRing = System.currentTimeMillis();
                     sync();
@@ -1325,6 +1333,7 @@ final class Inbox {
 
     /** One read of the arrival log, opened here: the rounds in order, or a sign to start over. */
     private static final class Round {
+        final List<JSONObject> calls = new ArrayList<>();
         List<Model.Msg> items = new ArrayList<>();
         List<Model.Conv> convs = new ArrayList<>();
         List<String> reload = new ArrayList<>();
@@ -1384,6 +1393,8 @@ final class Inbox {
                     r.convs.add(oc);
                     fresh.put(oc.conv, oc.aliases);
                 }
+                JSONArray phoned = data.optJSONArray("calls");
+                for (int i = 0; phoned != null && i < phoned.length(); i++) if (phoned.optJSONObject(i) != null) r.calls.add(phoned.optJSONObject(i));
                 JSONArray items = data.optJSONArray("items");
                 for (int i = 0; items != null && i < items.length(); i++) {
                     JSONObject m = items.optJSONObject(i);
@@ -1430,6 +1441,7 @@ final class Inbox {
                         complete.remove(conv);
                     }
                 }
+                calls.apply(open, r.calls);
                 if (r.cursor != null) feed = r.cursor;
                 if (r.relay != null) relay = r.relay;
             }
@@ -1731,6 +1743,28 @@ final class Inbox {
         if (!d.isDirectory()) //noinspection ResultOfMethodCallIgnored
             d.mkdirs();
         return d;
+    }
+
+    void callsChanged() {
+        tell(CALLS, false);
+    }
+
+    File callsFile() {
+        return new File(dir(), "calls");
+    }
+
+    /** What was kept of an answer from this inbox, off the main thread; nothing when there's none. */
+    void fromDisk(File f, Link at, Done<JSONObject> then) {
+        disk.execute(() -> {
+            JSONObject saved = readDisk(f, at);
+            if (saved != null) main.post(() -> {
+                if (link == at) then.done(saved);
+            });
+        });
+    }
+
+    void toDisk(File f, Link at, JSONObject raw) {
+        disk.execute(() -> writeDisk(f, at, raw));
     }
 
     private File inboxFile() {

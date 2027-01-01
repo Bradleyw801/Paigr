@@ -312,6 +312,13 @@ final class Opener {
         out.mmsMax = mmsMax != null && mmsMax > 0 ? mmsMax.longValue() : 0;
         Object pictures = r.opt("imageReply");
         out.imageReply = pictures instanceof Boolean ? (Boolean) pictures : null;
+        JSONObject line = r.optJSONObject("calls");
+        if (line != null) {
+            out.calls = CODE.matcher(str(line, "state")).matches() ? str(line, "state") : "";
+            Double sims = num(line, "sims");
+            out.sims = sims != null ? sims.intValue() : 0;
+            out.voicemail = truthy(line, "voicemail");
+        }
         JSONObject st = r.optJSONObject("store");
         if (st != null) {
             Model.Store s = new Model.Store();
@@ -331,6 +338,30 @@ final class Opener {
             out.store = s;
         }
         return out;
+    }
+
+    private static final Pattern CODE = Pattern.compile("[a-z_]{1,24}"), CALL = Pattern.compile("c:[0-9]{13}:([0-9a-f]{32})");
+    private static final java.util.Set<String> HOW = new java.util.HashSet<>(java.util.Arrays.asList("answered", "missed", "declined", "noanswer", "busy", "failed"));
+
+    /** A finished call as the relay phone sealed it for its own place in the list; null for anything else. */
+    CallList.Entry openCall(JSONObject raw) {
+        java.util.regex.Matcher k = CALL.matcher(str(raw, "k"));
+        if (!k.matches()) return null;
+        JSONObject o = openBound(str(raw, "e"), Collections.singletonList(com.textrelay.calls.Wire.aadLog(k.group(1))));
+        if (o == null || !HOW.contains(str(o, "how"))) return null;
+        CallList.Entry e = new CallList.Entry();
+        e.k = k.group();
+        e.num = str(o, "num");
+        e.name = str(o, "name");
+        e.conv = str(o, "conv");
+        e.how = str(o, "how");
+        e.out = truthy(o, "out");
+        e.home = truthy(o, "home");
+        Double ts = num(o, "ts"), secs = num(o, "secs"), sim = num(o, "sim");
+        e.ts = ts != null ? ts.longValue() : 0;
+        e.secs = secs != null ? Math.max(0, secs.longValue()) : 0;
+        e.sim = sim != null ? sim.intValue() : 0;
+        return e;
     }
 
     private static final Pattern DEVICE_ID = Pattern.compile("^[a-f0-9]{12}$");

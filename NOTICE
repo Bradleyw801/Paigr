@@ -6,5 +6,8 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 Bundled and third-party work:
 - Figtree (web/fonts, the apps' assets): Copyright 2022 The Figtree Project Authors,
   SIL Open Font License 1.1 (inbox/web/fonts/OFL.txt).
-- Paigr and Paigr Relay depend on Java-WebSocket (MIT) and ZXing core (Apache License 2.0),
-  fetched by Gradle at build time.
+- Paigr and Paigr Relay depend on Java-WebSocket (MIT), ZXing core (Apache License 2.0) and WebRTC
+  (BSD 3-Clause, built by the webrtc-sdk project), and Paigr Relay on the Shizuku API (MIT), all fetched
+  by Gradle at build time. Their licences are in paigr-calls/assets/licences.txt, which both apps carry.
+- Paigr Relay's ShellContext is adapted from scrcpy (https://github.com/Genymobile/scrcpy), Copyright (C)
+  2018 Genymobile, Copyright (C) 2018-2026 Romain Vimont, Apache License 2.0.

@@ -4,5 +4,8 @@
     <string name="channel_messages">Messages</string>
     <string name="channel_messages_quiet">Messages, silent</string>
     <string name="channel_status">Background status</string>
+    <string name="channel_calls">Incoming calls</string>
+    <string name="channel_calls_on">The call you\'re in</string>
+    <string name="channel_calls_missed">Missed calls</string>
     <string name="default_server">https://relay--bradwhite.apps.hedyassist.com</string>
 </resources>

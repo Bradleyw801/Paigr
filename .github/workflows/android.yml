@@ -2,9 +2,9 @@
 name: Apps
 on:
   push:
-    paths: ["paigr-android/**", "paigr-relay-android/**", "inbox/**", ".github/workflows/android.yml"]
+    paths: ["paigr-android/**", "paigr-relay-android/**", "paigr-calls/**", "inbox/**", ".github/workflows/android.yml"]
   pull_request:
-    paths: ["paigr-android/**", "paigr-relay-android/**"]
+    paths: ["paigr-android/**", "paigr-relay-android/**", "paigr-calls/**"]
   workflow_dispatch:
 jobs:
   app:

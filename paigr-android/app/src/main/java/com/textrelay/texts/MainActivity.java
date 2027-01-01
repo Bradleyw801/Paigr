@@ -30,12 +30,14 @@ import java.util.List;
  */
 public class MainActivity extends Activity implements Inbox.Listener {
     static final String EXTRA_CONV = "conv";
+    /** The list of calls (any value); a number to have in the dial pad; a number to write to. */
+    static final String EXTRA_CALLS = "calls", EXTRA_DIAL = "dial", EXTRA_TEXT_TO = "text_to";
     static final String VERSION = BuildConfig.VERSION_NAME;
     /** "pending" while this phone asks the inbox whether it was linked before (a reinstall); "done" otherwise. */
     static volatile String recovery = "done";
     /** Tests set this in place of the phone's Android ID. */
     static volatile String androidIdForTests;
-    private static final int REQ_NOTIFICATIONS = 1;
+    private static final int REQ_NOTIFICATIONS = 1, REQ_MIC = 5, REQ_PHONE = 6;
     static final int REQ_SCAN = 2;
     static final int REQ_ATTACH = 3;
     static final int REQ_CONTACT = 4;
@@ -50,6 +52,9 @@ public class MainActivity extends Activity implements Inbox.Listener {
     InboxScreen list;
     ThreadScreen thread;
     ComposeScreen compose;
+    CallsScreen calls;
+    DialScreen dial;
+    CallStrip strip;
     DetailsScreen details;
     SettingsScreen settings;
     Viewer viewer;
@@ -87,12 +92,14 @@ public class MainActivity extends Activity implements Inbox.Listener {
         stage.setBackgroundColor(ui.bg);
         setContentView(stage);
         snack = new Ui.Snack(ui, stage);
+        strip = new CallStrip(this);
         stage.setOnApplyWindowInsetsListener((v, insets) -> {
             android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
-            insetTop = bars.top;
+            statusBar = bars.top;
             insetBottom = Math.max(bars.bottom, ime.bottom);
-            for (Screen s : all()) s.insets(insetTop, insetBottom, ime.bottom > 0);
+            keyboardUp = ime.bottom > 0;
+            fit();
             return WindowInsets.CONSUMED;
         });
 
@@ -107,12 +114,45 @@ public class MainActivity extends Activity implements Inbox.Listener {
         if (conv == null && inbox.link != null && inbox.current != null && !"inbox".equals(inbox.view)) conv = inbox.current;
         else if (conv == null && inbox.link != null) inbox.closeThread();   // nothing open: texts for every conversation announce
         if (conv != null && inbox.link != null) openConversation(conv);
+        askedFor(getIntent());
+    }
+
+    private int statusBar;
+    private boolean keyboardUp;
+
+    /** The room each screen has: under the status bar, and under the strip that says a call is on. */
+    void fit() {
+        insetTop = statusBar + strip.height(statusBar);
+        for (Screen s : all()) s.insets(insetTop, insetBottom, keyboardUp);
     }
 
     private List<Screen> all() {
         List<Screen> out = new ArrayList<>();
-        for (Screen s : new Screen[] { connect, list, thread, compose, details, settings, viewer }) if (s != null) out.add(s);
+        for (Screen s : new Screen[] { connect, list, thread, compose, calls, dial, details, settings, viewer }) if (s != null) out.add(s);
         return out;
+    }
+
+    /** What a notification, the call screen or another app's tap on a phone number wants shown. */
+    private void askedFor(Intent i) {
+        if (i == null || inbox.link == null) return;
+        String number = null;
+        if (Intent.ACTION_DIAL.equals(i.getAction()) || Intent.ACTION_VIEW.equals(i.getAction())) {
+            android.net.Uri u = i.getData();
+            number = u != null && "tel".equals(u.getScheme()) ? u.getSchemeSpecificPart() : "";
+            i.setAction(Intent.ACTION_MAIN);
+        } else if (i.hasExtra(EXTRA_DIAL)) number = i.getStringExtra(EXTRA_DIAL);
+        if (number != null) {
+            i.removeExtra(EXTRA_DIAL);
+            showCalls();
+            openDial(number);
+        } else if (i.hasExtra(EXTRA_CALLS)) {
+            i.removeExtra(EXTRA_CALLS);
+            showCalls();
+        } else if (i.hasExtra(EXTRA_TEXT_TO)) {
+            String conv = inbox.startConversation(i.getStringExtra(EXTRA_TEXT_TO), null);
+            i.removeExtra(EXTRA_TEXT_TO);
+            if (conv != null) openConversation(conv);
+        }
     }
 
     @Override
@@ -126,7 +166,9 @@ public class MainActivity extends Activity implements Inbox.Listener {
         super.onNewIntent(intent);
         setIntent(intent);
         String conv = intent != null ? intent.getStringExtra(EXTRA_CONV) : null;
+        if (inbox == null) return;
         if (conv != null && !conv.isEmpty() && inbox.link != null) openConversation(conv);
+        askedFor(intent);
     }
 
     @Override
@@ -147,6 +189,8 @@ public class MainActivity extends Activity implements Inbox.Listener {
         inbox.listen(this);
         inbox.resume();
         if (top() != null) top().shown();
+        Calls on = Calls.get(this);
+        if (on.state().phase == Handset.Phase.RINGING && !on.shownElsewhere()) CallActivity.open(this, null);   // opened while it rings: that first
         if (!askedForNotifications && Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             askedForNotifications = true;
@@ -168,6 +212,7 @@ public class MainActivity extends Activity implements Inbox.Listener {
     protected void onDestroy() {
         if (inbox != null && inbox.listener == this) inbox.listen(null);
         if (viewer != null) viewer.close();
+        if (strip != null) strip.gone();
         super.onDestroy();
     }
 
@@ -234,6 +279,7 @@ public class MainActivity extends Activity implements Inbox.Listener {
     }
 
     private void bringOverlaysToFront() {
+        strip.view.bringToFront();
         if (viewer != null && viewer.isOpen()) viewer.root.bringToFront();
     }
 
@@ -261,9 +307,72 @@ public class MainActivity extends Activity implements Inbox.Listener {
         reset(list);
     }
 
+    /** The relay phone's calls. */
+    void showCalls() {
+        if (calls == null) calls = new CallsScreen(this);
+        reset(calls);
+    }
+
+    /** A number to call, over the list of calls. */
+    void openDial(String with) {
+        if (top() != calls) showCalls();
+        if (dial == null) dial = new DialScreen(this);
+        dial.open(with);
+        push(dial);
+    }
+
+    /** Calls someone through the relay phone: a number, or whoever a conversation is with. Says why when it can't. */
+    void call(String num, String name, String conv) {
+        Calls c = Calls.get(this);
+        if (!num.isEmpty() && c.emergency(num)) {
+            Ui.confirm(this, ui, "Call " + num + " from this phone", "Paigr can't make emergency calls: the relay phone isn't where you are.", "Open the dialer", false,
+                    () -> tryStart(new Intent(Intent.ACTION_DIAL, android.net.Uri.fromParts("tel", num, null))));
+            return;
+        }
+        String no = prefs.tor() ? "This phone connects through Tor, which can't carry calls." : CallWords.problem(inbox.relay);
+        if (!no.isEmpty()) {
+            say(no, 5000);
+            return;
+        }
+        if (top() == dial) pop();
+        CallActivity.dial(this, num, name, conv, prefs.callSim());
+    }
+
+    void askMicrophone() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return;
+        if (prefs.askedMicrophone() && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+            // Android doesn't ask a third time: its settings do.
+            tryStart(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", getPackageName(), null)));
+            return;
+        }
+        prefs.setAskedMicrophone();
+        requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, REQ_MIC);
+    }
+
+    /** For calls in the phone's own Phone app: what Android wants asked first. */
+    void askPhone() {
+        requestPermissions(PhoneApp.PERMISSIONS, REQ_PHONE);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == REQ_PHONE && settings != null) settings.phonePermission();
+        if (top() != null && (code == REQ_MIC || code == REQ_PHONE)) top().shown();
+    }
+
+    /** One of Android's screens, where this phone has it. */
+    void tryStart(Intent i) {
+        try {
+            startActivity(i);
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            say("This phone has no such setting to open.", 3000);
+        }
+    }
+
     /** A conversation, over the list. */
     void openConversation(String conv) {
-        if (list == null) showList();
+        if (list == null || !stack.contains(list)) showList();
         if (thread == null) thread = new ThreadScreen(this);
         if (top() != list) {
             // From a notification while something else is open: straight to it, over the list.
@@ -339,7 +448,7 @@ public class MainActivity extends Activity implements Inbox.Listener {
         if (stack.size() > 1) {
             if (s == thread) inbox.closeThread();
             if (s == details) inbox.view = "thread";
-            if (s == settings || s == compose) inbox.view = "inbox";
+            if (s == settings || s == compose || s == dial) inbox.view = "inbox";
             pop();
             return;
         }
@@ -358,6 +467,7 @@ public class MainActivity extends Activity implements Inbox.Listener {
     @Override
     public void changed(int what, boolean end) {
         for (Screen s : stack) s.changed(what, end);
+        if ((what & Inbox.RELAY) != 0 && inbox.relay != null) Calls.get(this).takeNumbers(CallWords.used(inbox.relay) && !prefs.tor());
     }
 
     @Override
@@ -416,7 +526,8 @@ public class MainActivity extends Activity implements Inbox.Listener {
         }
         if (requestCode == REQ_CONTACT) {
             android.net.Uri picked = resultCode == RESULT_OK && data != null ? data.getData() : null;
-            if (picked != null && compose != null) compose.picked(picked);
+            if (picked != null && top() == dial && dial != null) dial.picked(picked);
+            else if (picked != null && compose != null) compose.picked(picked);
             return;
         }
         if (requestCode != REQ_SCAN || inbox == null) return;

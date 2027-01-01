@@ -15,10 +15,18 @@
     <uses-permission android:name="android.permission.SEND_SMS" />
     <!-- Optional, with either: names for numbers, and telling which conversation a number belongs to. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Optional (Calls): this phone's calls, taken and made on your other devices. The last is off in every app until
+         the helper that Shizuku runs turns it on for this one. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
-    <!-- Whether Orbot is installed, for "Connect through Tor". -->
+    <!-- Whether Orbot is installed, for "Connect through Tor"; and Shizuku, which runs the helper for calls. -->
     <queries>
         <package android:name="org.torproject.android" />
+        <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
     <application
@@ -73,6 +81,32 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Relays this device's own text messages to the user's secondary device and sends the user's replies, continuously, while the phone sits on a charger." />
         </service>
+
+        <!-- This phone's calls, and whether they go to your other devices. -->
+        <activity
+            android:name=".CallsActivity"
+            android:exported="false" />
+
+        <!-- Follows the calls on this phone's SIM beside the phone's own Phone app; it has no screen of its own. -->
+        <service
+            android:name=".HomeCalls"
+            android:exported="true"
+            android:permission="android.permission.BIND_INCALL_SERVICE">
+            <meta-data android:name="android.telecom.IN_CALL_SERVICE_UI" android:value="false" />
+            <meta-data android:name="android.telecom.IN_CALL_SERVICE_RINGING" android:value="false" />
+            <intent-filter>
+                <action android:name="android.telecom.InCallService" />
+            </intent-filter>
+        </service>
+
+        <!-- Where Shizuku says it's running (rikka.shizuku, as its own instructions have it). -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <!-- Hands a message to the phone's MMS service, or an attachment to Messages, by a grant for that one file. -->
         <provider

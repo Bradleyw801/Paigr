@@ -1,6 +1,6 @@
 /* Paigr service worker: notifications, and a cached shell so the app opens offline. */
-const SHELL = "texts-shell-v15";
-const SHELL_FILES = ["/", "/index.html", "/app.js", "/tr2.js", "/styles.css", "/fonts/Figtree.woff2", "/manifest.webmanifest"];
+const SHELL = "texts-shell-v16";
+const SHELL_FILES = ["/", "/index.html", "/app.js", "/tr2.js", "/handset.js", "/calls.js", "/styles.css", "/fonts/Figtree.woff2", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(SHELL).then((c) => c.addAll(SHELL_FILES)).catch(() => {}));
@@ -39,15 +39,19 @@ const PUSH_WORDS = {
   "New text": "Open Paigr to read it.",
   "Relay phone offline": "",
   "Relay phone is back": "Texts are flowing again.",
+  "Incoming call": "Open Paigr to answer.",
+  "Missed call": "Open Paigr to see who.",
+  "Call over": "",
   "Text Relay": "Notifications are working on this device."
 };
 
-/** A notification opens the inbox, or one conversation in it: "/" or "/?conv=<id>", never any other address. */
+/** A notification opens the inbox, its calls, or one conversation in it: "/", "/?calls=1" or "/?conv=<id>", never any other address. */
 function ownUrl(u) {
   try {
     const url = new URL(String(u || "/"), location.origin);
     const conv = url.searchParams.get("conv");
     if (url.origin !== location.origin) return "/";
+    if (url.searchParams.get("calls") === "1") return "/?calls=1";
     return conv && /^[a-z0-9_-]{4,64}$/.test(conv) ? "/?conv=" + conv : "/";
   } catch { return "/"; }
 }
@@ -62,12 +66,13 @@ self.addEventListener("message", (event) => {
 self.addEventListener("push", (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { data = {}; }
-  const known = typeof data.title === "string" && Object.prototype.hasOwnProperty.call(PUSH_WORDS, data.title);
-  const title = known ? data.title : "New text";
+  const many = typeof data.title === "string" && /^([1-9]\d?) missed calls$/.exec(data.title);
+  const known = !many && typeof data.title === "string" && Object.prototype.hasOwnProperty.call(PUSH_WORDS, data.title);
+  const title = many ? many[0] : known ? data.title : "New text";
   const said = typeof data.body === "string" ? data.body : "";
   // The offline notice takes only how long from the server; every sentence is the page's own.
   const minutes = /^No check-in for (\d{1,6}) min/.exec(said);
-  const body = !known ? PUSH_WORDS["New text"]
+  const body = many ? PUSH_WORDS["Missed call"] : !known ? PUSH_WORDS["New text"]
     : title === "Relay phone offline" ? (minutes ? "No check-in for " + minutes[1] + " minutes. " : "") + "Open Paigr and tap Reconnect, or check its Wi-Fi and power."
     : PUSH_WORDS[title];
   const options = {
@@ -85,7 +90,18 @@ self.addEventListener("push", (event) => {
       // The conversation is on screen in a visible window: the text is being read as it arrives.
       const onScreen = conv && viewing.visible && viewing.conv === conv && list.some((c) => c.visibilityState === "visible");
       if (onScreen) return;
-      return self.registration.showNotification(title === "Text Relay" ? "Paigr" : title, options);
+      if (title === "Call over") {
+        // It stopped ringing: that notification goes. A push has to show something, so this one shows for a moment.
+        if (list.some((c) => c.visibilityState === "visible")) return;
+        return self.registration.showNotification(title, { tag: options.tag, silent: true, icon: options.icon, badge: options.badge, data: options.data })
+          .then(() => new Promise((r) => setTimeout(r, 1200))).then(() => self.registration.getNotifications({ tag: options.tag }))
+          .then((there) => there.forEach((n) => { if (n.title === title) n.close(); }));
+      }
+      if (title !== "Incoming call") return self.registration.showNotification(title === "Text Relay" ? "Paigr" : title, options);
+      // A page that's open rings by itself, and its own notification says who: that one stays.
+      if (list.some((c) => c.visibilityState === "visible")) return;
+      options.requireInteraction = true;
+      return self.registration.getNotifications({ tag: options.tag }).then((there) => there.length ? undefined : self.registration.showNotification(title, options));
     })
   );
 });
@@ -93,13 +109,15 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = ownUrl(event.notification.data && event.notification.data.url);
-  const conv = new URL(url, location.origin).searchParams.get("conv");
+  const asks = new URL(url, location.origin).searchParams;
+  const conv = asks.get("conv"), calls = asks.get("calls") === "1";
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const client of list) {
         if ("focus" in client) {
           client.focus();
           if (conv) client.postMessage({ conv });
+          else if (calls) client.postMessage({ calls: true });
           return;
         }
       }

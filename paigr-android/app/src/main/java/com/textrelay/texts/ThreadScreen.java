@@ -66,6 +66,9 @@ final class ThreadScreen extends Screen {
     private final Ui.Keycap key;
     private final TextView name;
     private final TextView backBadge;
+    /** Calls them; there while the relay phone carries calls, in place of the photos' button, which their name is too. */
+    private final FrameLayout phone;
+    private final FrameLayout grid;
     private final EditText find;
     private final TextView findCount;
     private final TextView notice;
@@ -152,8 +155,11 @@ final class ThreadScreen extends Screen {
         name.setPadding(ui.dp(10), 0, 0, 0);
         who.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         header.addView(who, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        phone = ui.iconButton(R.drawable.ic_call, "Call", Color.WHITE, v -> call());
+        header.addView(phone);
         header.addView(ui.iconButton(R.drawable.ic_search, "Search in this conversation", Color.WHITE, v -> openFind()));
-        header.addView(ui.iconButton(R.drawable.ic_grid, "Photos, files and links", Color.WHITE, v -> a.openDetails()));
+        grid = ui.iconButton(R.drawable.ic_grid, "Photos, files and links", Color.WHITE, v -> a.openDetails());
+        header.addView(grid);
         headerBox.addView(header);
 
         findBar = new LinearLayout(a);
@@ -418,6 +424,7 @@ final class ThreadScreen extends Screen {
         Model.Conv cv = inbox.convs.get(c);
         name.setText(cv != null ? cv.name : "Conversation");
         key.set(hue, cv != null ? cv.name : "", cv != null && cv.group);
+        phone();
         headerBox.setBackground(ui.gradient(hue.base, hue.partner, GradientDrawable.Orientation.TL_BR, 0));
         findBar.setBackground(null);
         GradientDrawable glow = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -477,8 +484,31 @@ final class ThreadScreen extends Screen {
     }
 
     /** Typing on a hardware keyboard goes into the reply, wherever the highlight is. */
+    /** One person, and a relay phone that carries calls. */
+    private boolean callable() {
+        Model.Conv cv = inbox.convs.get(conv);
+        return cv != null && !cv.group && CallWords.used(inbox.relay);
+    }
+
+    private void call() {
+        Model.Conv cv = inbox.convs.get(conv);
+        if (cv == null) return;
+        String number = inbox.startedWith(conv);
+        a.call(number != null ? number : Numbers.isNumber(cv.name) ? cv.name.replaceAll("[^0-9+]", "") : "", cv.name, conv);
+    }
+
+    private void phone() {
+        boolean there = callable();
+        phone.setVisibility(there ? View.VISIBLE : View.GONE);
+        grid.setVisibility(there ? View.GONE : View.VISIBLE);
+    }
+
     @Override
     boolean typed(KeyEvent e) {
+        if (e.getKeyCode() == KeyEvent.KEYCODE_CALL && callable()) {
+            call();
+            return true;
+        }
         if (printable(e) == 0 || input.hasFocus() || find.hasFocus() || emojis.getVisibility() == View.VISIBLE) return false;
         input.requestFocus();
         input.setSelection(input.getText().length());
@@ -488,6 +518,7 @@ final class ThreadScreen extends Screen {
     @Override
     void changed(int what, boolean end) {
         if (conv == null) return;
+        if ((what & (Inbox.LIST | Inbox.RELAY)) != 0) phone();
         if ((what & Inbox.LIST) != 0) {
             backCount();
             Model.Conv cv = inbox.convs.get(conv);

@@ -47,7 +47,7 @@ final class Poller extends Thread {
             Hedy hedy = relay.hedy();
             try {
                 int pollSeconds = relay.processOutbox(hedy);
-                if (System.currentTimeMillis() - relay.lastHeartbeat > 60_000) relay.heartbeat(hedy);
+                if (relay.checkInDue()) relay.heartbeat(hedy);
                 relay.storeSync.deepIfDue();
                 String mergeProblem = null;
                 try {

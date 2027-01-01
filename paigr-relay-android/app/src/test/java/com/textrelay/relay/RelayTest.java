@@ -890,7 +890,10 @@ public class RelayTest {
         w.go(3);
         android.view.View content = w.findViewById(android.R.id.content);
         String screen = allText(content);
-        assertTrue(screen, screen.contains("Forward your calls"));
+        // Paigr's own way first, then the carrier's.
+        assertTrue(screen, screen.contains("Your calls") && screen.contains("Or have your carrier forward them"));
+        clickText(content, "Calls in Paigr");
+        assertEquals(CallsActivity.class.getName(), shadowOf(w).getNextStartedActivity().getComponent().getClassName());
         assertTrue(screen, screen.contains("4 of 5"));
         click(w, "Open call settings");
         assertEquals(android.telecom.TelecomManager.ACTION_SHOW_CALL_SETTINGS, shadowOf(w).getNextStartedActivity().getAction());

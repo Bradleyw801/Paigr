@@ -514,3 +514,105 @@ button.primary.small { width: auto; min-height: 42px; flex: none; }
 .emoji-panel { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 2px; max-height: 236px; overflow-y: auto; padding: 4px 8px max(8px, env(safe-area-inset-bottom)); background: var(--surface); box-shadow: inset 0 1px 0 var(--line); }
 .emoji { height: 40px; border: 0; border-radius: 10px; background: transparent; font-size: 24px; line-height: 1; cursor: pointer; }
 .emoji:hover, .emoji:focus-visible { background: var(--surface-2); }
+
+/* ---------------------------------------------------------------- calls */
+.inbox[data-list="calls"] .for-texts, .inbox:not([data-list="calls"]) .for-calls { display: none; }
+.list-tabs { display: flex; align-items: baseline; gap: 14px; margin-right: auto; min-width: 0; }
+.list-tabs button { display: inline-flex; align-items: center; gap: 6px; font-size: 25px; font-weight: 860; letter-spacing: -0.025em; color: var(--ink-3); padding: 4px 0; border-radius: 8px; }
+.list-tabs button.active { color: var(--ink); }
+.list-tabs .badge { --c: var(--brand); letter-spacing: 0; }
+@media (max-width: 460px) {
+  /* beside two headings there's room for the relay phone's light, not its words */
+  .list-tabs:not([hidden]) ~ .strip .label { display: none; }
+  .list-tabs:not([hidden]) ~ .strip { padding: 0 11px; }
+}
+#tab-calls .badge { --c: var(--bad); }
+.banner.wraps .label { white-space: normal; padding: 7px 0; }
+
+.call-row { --c: var(--brand); display: grid; grid-template-columns: 1fr auto; align-items: center; margin: 0 8px; border-radius: 16px; }
+@media (hover: hover) { .call-row:hover { background: var(--ripple); } }
+.call-main { display: grid; grid-template-columns: 46px 1fr; gap: 0 12px; align-items: center; min-width: 0; text-align: left; padding: 9px 4px 9px 10px; border-radius: 16px; }
+.call-main .conv-main { display: block; }
+.call-sub { display: flex; align-items: center; gap: 5px; }
+.call-sub svg { width: 15px; height: 15px; color: var(--ink-3); }
+.call-sub span { overflow: hidden; text-overflow: ellipsis; }
+.call-row.missed .conv-name, .call-row.missed .call-sub svg { color: var(--bad); }
+.call-row.fresh .conv-name { font-weight: 850; }
+.call-again { color: var(--ink-2); margin-right: 4px; }
+.call-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 12px 12px 68px; }
+.calls-more { display: flex; justify-content: center; }
+
+.dial-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 4px 14px max(14px, env(safe-area-inset-bottom)); width: 100%; max-width: 480px; margin: 0 auto; }
+.dial-body .to-row { flex: none; padding-right: 4px; }
+#dial-input { flex: 1; min-width: 0; height: 50px; border: 0; outline: 0; background: none; font-size: 22px; font-weight: 800; -webkit-appearance: none; appearance: none; }
+#dial-input::placeholder { color: var(--ink-3); }
+.dial-people { flex: 1; min-height: 46px; overflow-y: auto; list-style: none; margin: 0; padding: 0; }
+.dial-person { display: grid; grid-template-columns: 36px 1fr; gap: 0 12px; align-items: center; width: 100%; text-align: left; padding: 6px 10px; border-radius: 14px; }
+.dial-person:active { background: var(--ripple); }
+@media (hover: hover) { .dial-person:hover { background: var(--ripple); } }
+.dial-person .conv-main { display: block; }
+.dial-person .conv-snippet { display: block; margin-top: 0; font-size: 13px; }
+.pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; flex: none; }
+.pad button { height: clamp(38px, 8.5vh, 58px); border-radius: 16px; background: var(--surface); font-size: 23px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 7px; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.pad button:active { background: var(--surface-2); }
+.pad small { font-size: 11px; font-weight: 800; color: var(--ink-3); }
+.call-big { flex: 1; min-height: 54px; border-radius: 28px; display: flex; align-items: center; justify-content: center; gap: 9px; color: #fff; font-size: 17px; font-weight: 800; }
+.call-big svg { width: 22px; height: 22px; }
+.call-big.yes { background: #1e8a5c; }
+.call-big.no { background: #d93a2f; }
+.call-big.plain { background: rgba(255, 255, 255, 0.22); }
+.call-big:active { filter: brightness(0.92); }
+.dial-body .call-big { flex: none; width: 100%; }
+
+.call-strip { position: fixed; top: 0; left: 0; right: 0; z-index: 19; background: #1e8a5c; color: #fff; font-size: 14.5px; font-weight: 800; padding: max(9px, env(safe-area-inset-top)) 16px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toast { z-index: 30; }
+.call:not([hidden]) ~ .toast { bottom: 208px; }
+body:has(.call-strip:not([hidden])) .app { padding-top: 38px; }
+
+.call {
+  position: fixed; inset: 0; z-index: 18; display: flex; flex-direction: column; align-items: center; color: #fff;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 82%, #14172e), color-mix(in srgb, var(--p) 58%, #14172e));
+  padding: max(14px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom)); overflow-y: auto;
+}
+.call > * { width: 100%; max-width: 420px; flex: none; }
+.call .call-min { position: absolute; left: 8px; top: max(8px, env(safe-area-inset-top)); width: 44px; color: #fff; }
+.call-who { flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 34px 0 14px; }
+.call .avatar.large { background: rgba(255, 255, 255, 0.18); width: 92px; height: 92px; font-size: 32px; }
+.call-words { min-width: 0; max-width: 100%; }
+.call-state { font-size: 15.5px; font-weight: 800; opacity: 0.92; font-variant-numeric: tabular-nums; min-height: 1.35em; }
+.call-name { font-size: clamp(22px, 7.4vw, 31px); font-weight: 880; letter-spacing: -0.02em; line-height: 1.15; margin: 3px 0; overflow-wrap: anywhere; }
+.call-num { font-size: 16px; font-weight: 700; opacity: 0.84; }
+.call-hint { font-size: 14px; font-weight: 700; margin-top: 8px; }
+.call-other { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; background: rgba(255, 255, 255, 0.16); border-radius: 18px; padding: 6px 8px 6px 16px; margin-bottom: 8px; font-size: 14.5px; font-weight: 800; }
+.call-other span { flex: 1 1 auto; min-width: 0; padding: 7px 0; }
+.call-other button { font-weight: 850; padding: 9px 11px; border-radius: 12px; }
+.call-other button:active { background: rgba(255, 255, 255, 0.16); }
+.call-typed { text-align: center; font-size: 23px; font-weight: 800; min-height: 1.35em; direction: rtl; unicode-bidi: plaintext; overflow: hidden; white-space: nowrap; }
+.call-pad { padding-bottom: 6px; }
+.call .pad button { background: rgba(255, 255, 255, 0.13); }
+.call .pad button:active { background: rgba(255, 255, 255, 0.26); }
+.call-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 4px; padding: 4px 0 2px; }
+.control { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 2px; border-radius: 16px; font-size: 13px; font-weight: 750; }
+.control .ring { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, 0.18); }
+.control .ring svg { width: 23px; height: 23px; }
+.control.on .ring { background: #fff; color: var(--c); }
+.control:active .ring { background: rgba(255, 255, 255, 0.32); }
+.call-text { font-size: 15.5px; font-weight: 800; padding: 12px; border-radius: 16px; width: auto; }
+.call-end { display: flex; gap: 12px; padding-top: 12px; }
+.call.quiet .call-end { visibility: hidden; }
+.call :focus-visible { outline-color: #fff; }
+/* a short window, or a phone on its side: who it is goes beside the badge, and the keys get lower */
+@media (max-height: 560px) {
+  .call-who { flex-direction: row; justify-content: flex-start; text-align: left; gap: 14px; padding: 30px 0 6px; }
+  .call .avatar.large { width: 54px; height: 54px; font-size: 20px; flex: none; }
+  .call-name { font-size: 22px; }
+  .control .ring { width: 42px; height: 42px; }
+  .control { padding: 4px 2px; gap: 3px; font-size: 12px; }
+  .call-big { min-height: 46px; }
+  .call-pad .pad button, .dial-body .pad button { height: 36px; font-size: 19px; }
+  .call-typed { font-size: 17px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .call:not([hidden]) { animation: call-in 0.18s ease-out; }
+  @keyframes call-in { from { opacity: 0; transform: translateY(14px); } }
+}

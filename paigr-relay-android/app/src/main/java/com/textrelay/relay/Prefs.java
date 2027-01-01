@@ -4,7 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /** Everything Relay remembers, in one private preferences file. */
-final class Prefs {
+final class Prefs implements CallAir.Records {
     private static final int SEEN_LIMIT = 200;   // message fingerprints kept per conversation
 
     private final SharedPreferences sp;
@@ -444,6 +444,59 @@ final class Prefs {
 
     void setWakeHandled(long at) {
         sp.edit().putLong("wake_handled", at).apply();
+    }
+
+    // ---- calls ----
+
+    /** Whether this phone's calls go to the inbox's devices (the Calls screen). */
+    boolean calls() {
+        return sp.getBoolean("calls", false);
+    }
+
+    void setCalls(boolean on) {
+        sp.edit().putBoolean("calls", on).apply();
+    }
+
+    /** The way to a call's sound that worked on this phone last, or 0; a new Android may work another way. */
+    int soundWay() {
+        return android.os.Build.FINGERPRINT.equals(sp.getString("call_sound_on", "")) ? sp.getInt("call_sound", 0) : 0;
+    }
+
+    void setSoundWay(int way) {
+        sp.edit().putInt("call_sound", way).putString("call_sound_on", String.valueOf(android.os.Build.FINGERPRINT)).apply();
+    }
+
+    /** Finished calls the inbox hasn't got yet, sealed, oldest first. */
+    @Override
+    public org.json.JSONArray callRecords() {
+        try {
+            return new org.json.JSONArray(sp.getString("call_records", "[]"));
+        } catch (org.json.JSONException e) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    @Override
+    public synchronized void addCallRecord(org.json.JSONObject record) {
+        org.json.JSONArray a = callRecords(), kept = new org.json.JSONArray();
+        for (int i = Math.max(0, a.length() - 199); i < a.length(); i++) kept.put(a.opt(i));
+        kept.put(record);
+        sp.edit().putString("call_records", kept.toString()).apply();
+    }
+
+    @Override
+    public synchronized void dropCallRecord(String call) {
+        org.json.JSONArray a = callRecords(), kept = new org.json.JSONArray();
+        for (int i = 0; i < a.length(); i++) {
+            org.json.JSONObject r = a.optJSONObject(i);
+            if (r != null && !r.optString("call").equals(call)) kept.put(r);
+        }
+        sp.edit().putString("call_records", kept.toString()).apply();
+    }
+
+    @Override
+    public void dropCallRecords() {
+        sp.edit().remove("call_records").apply();
     }
 
     // ---- call forwarding (the guide) ----

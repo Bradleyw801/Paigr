@@ -5,24 +5,35 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.util.Log;
 
 import com.textrelay.relay.shell.CallShell;
 import com.textrelay.relay.shell.ICallShell;
+import com.textrelay.relay.shell.ShellMain;
 
 import java.io.FileDescriptor;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 
+import moe.shizuku.server.IRemoteProcess;
+import moe.shizuku.server.IShizukuService;
 import rikka.shizuku.Shizuku;
 
 /**
  * This app's end of its helper (CallShell): finds Shizuku, asks it once for your permission, and has it run the helper.
- * Everything Shizuku says arrives on the main thread.
+ *
+ * The helper is started as a plain command, and hands itself over when it's up (ShellMain, HelperDoor). When that
+ * doesn't work it's started Shizuku's own way, as a "user service"; that one alone isn't enough, since it fails on
+ * phones by several makers. Everything here happens on the main thread unless it says otherwise.
  */
 final class CallHelper implements CallSound.Helper {
     static final String SHIZUKU = "moe.shizuku.privileged.api";
@@ -32,13 +43,30 @@ final class CallHelper implements CallSound.Helper {
     static final String MISSING = "shizuku_missing", STOPPED = "shizuku_stopped", ASKING = "shizuku_ask", OLD = "shizuku_old",
             STARTING = "starting", FAILED = "helper_failed", READY = "ready";
 
+    /** How long a start may take before the other way is tried, and how long that one may take (tests shorten them). */
+    static long COMMAND_MS = 30_000, SERVICE_MS = 30_000;
+    /** And how long it may take, once it's there, to set up what calls need. */
+    private static final long PREPARE_MS = 60_000;
+    /** When nothing worked, it's all tried again this much later: there may be nobody near this phone. */
+    static long AGAIN_MS = 300_000;
+
     private final Context context;
     private final Runnable changed;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile ICallShell shell;
-    private volatile String prepared = "";
+    private volatile String prepared = "", said = "", how = "";
     private volatile boolean running, binding, failed;
     private boolean watching;
+    /** Which start this is: what an earlier one still has to say is no longer news. */
+    private volatile int start;
+    /** What the helper being waited for was told to say at the door; empty when none is. */
+    private volatile String word = "";
+    private volatile IRemoteProcess process;
+    /** When the last helper came, and how many in a row ended soon after they did. */
+    private long cameAt;
+    private int falls;
+    /** Something of this app's for the helper to watch: it ends when this app does. */
+    private final Binder life = new Binder();
 
     CallHelper(Context context, Runnable changed) {
         this.context = context;
@@ -57,8 +85,10 @@ final class CallHelper implements CallSound.Helper {
                 if (code == ASK) connect();
             });
             Shizuku.addBinderDeadListener(() -> {
-                shell = null;
                 running = binding = false;
+                // A helper that's up goes on without Shizuku, until this app or the phone restarts.
+                ICallShell s = shell;
+                if (s != null && !s.asBinder().pingBinder()) shell = null;
                 changed.run();
             });
             Shizuku.addBinderReceivedListenerSticky(() -> {
@@ -71,14 +101,19 @@ final class CallHelper implements CallSound.Helper {
 
     synchronized void stop() {
         main.post(() -> {
-            if (shell == null && !binding) return;
-            try {
-                Shizuku.unbindUserService(args(), connection, true);
-            } catch (RuntimeException ignored) {
-                // Shizuku stopped first, and took the helper along
-            }
+            ICallShell s = shell;
+            if (s == null && !binding) return;
+            start++;
+            word = "";
             shell = null;
             binding = false;
+            try {
+                if (SERVICE.equals(how)) Shizuku.unbindUserService(args(), connection, true);
+                else if (s != null) s.destroy();
+                else kill(process);
+            } catch (RemoteException | RuntimeException ignored) {
+                // it ends before it can answer
+            }
         });
     }
 
@@ -132,57 +167,189 @@ final class CallHelper implements CallSound.Helper {
                 .daemon(false).processNameSuffix("calls").debuggable(false).version(BuildConfig.VERSION_CODE);
     }
 
+    private static final String COMMAND = "command", SERVICE = "service";
+
     private void connect() {
         if (shell == null && !binding && running && !Shizuku.isPreV11() && allowed()) {
             binding = true;
-            try {
-                Shizuku.bindUserService(args(), connection);
-                main.postDelayed(() -> {
-                    if (shell != null || !binding) return;
-                    binding = false;   // it never came up
-                    failed = true;
-                    changed.run();
-                }, 20_000);
-            } catch (RuntimeException e) {
-                binding = false;
-                failed = true;
-                Log.w("PaigrCalls", "no helper: " + e);
-            }
+            said = "";
+            command();
         }
         changed.run();
+    }
+
+    // ------------------------------------------------------------------ the first way: a command
+
+    private void command() {
+        int n = ++start;
+        how = COMMAND;
+        byte[] b = new byte[16];
+        new SecureRandom().nextBytes(b);
+        StringBuilder w = new StringBuilder();
+        for (byte x : b) w.append(Character.forDigit(x >> 4 & 15, 16)).append(Character.forDigit(x & 15, 16));
+        word = w.toString();
+        String run = line(context.getApplicationInfo().sourceDir, context.getPackageName(), android.os.Process.myUid() / 100_000, word);
+        new Thread(() -> {
+            IRemoteProcess p = null;
+            try {
+                p = IShizukuService.Stub.asInterface(Shizuku.getBinder()).newProcess(new String[] { "sh", "-c", run }, null, null);
+                process = p;
+                listen(p, n);   // until it ends
+                note(n, "it ended (" + p.exitValue() + ")");
+            } catch (RemoteException | IOException | RuntimeException e) {
+                note(n, "no command: " + e);
+            }
+            main.post(() -> tryService(n));
+        }, "call-helper").start();
+        main.postDelayed(() -> {
+            if (n != start || word.isEmpty() || !binding) return;   // it came, or something else did
+            note(n, "nothing after " + COMMAND_MS / 1000 + " s");
+            kill(process);
+            tryService(n);
+        }, COMMAND_MS);
+    }
+
+    /** What the shell runs: this app's own file, started at ShellMain. */
+    static String line(String file, String app, int user, String word) {
+        return "exec /system/bin/app_process -Djava.class.path='" + file.replace("'", "'\\''") + "' /system/bin --nice-name=" + app + ":calls "
+                + ShellMain.class.getName() + " " + app + ".helper " + user + " " + word + " 2>&1";
+    }
+
+    /** Keeps the last of what it prints, which is why it didn't start; a helper that's up prints nothing. */
+    private void listen(IRemoteProcess p, int n) throws RemoteException, IOException {
+        try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(p.getInputStream())) {
+            byte[] some = new byte[2048];
+            for (int got; (got = in.read(some)) > 0; ) note(n, new String(some, 0, got, StandardCharsets.UTF_8).trim());
+        }
+        p.waitFor();
+    }
+
+    private void note(int n, String what) {
+        if (n != start || what.isEmpty()) return;
+        String all = said.isEmpty() ? what : said + "\n" + what;
+        said = all.length() > 1500 ? all.substring(0, 1500) : all;   // the reason is at the top
+    }
+
+    private static void kill(IRemoteProcess p) {
+        try {
+            if (p != null) p.destroy();
+        } catch (RemoteException | RuntimeException ignored) {
+            // it's gone
+        }
+    }
+
+    /**
+     * The helper is at the door (HelperDoor, on one of Android's threads) and says the word it was given. Gets what it
+     * watches, or nothing when it's from a start that was given up.
+     */
+    IBinder came(String with, IBinder binder) {
+        int n = start;
+        if (word.isEmpty() || !word.equals(with)) return null;
+        word = "";
+        main.post(() -> {
+            if (n == start) here(binder);
+        });
+        return life;
+    }
+
+    // ------------------------------------------------------------------ the second way: Shizuku's own
+
+    private void tryService(int n) {
+        if (n != start || shell != null || !binding) return;
+        int mine = ++start;
+        word = "";
+        how = SERVICE;
+        try {
+            Shizuku.bindUserService(args(), connection);
+            main.postDelayed(() -> {
+                if (mine != start || shell != null || !binding) return;
+                note(mine, "nothing from a service after " + SERVICE_MS / 1000 + " s");
+                fail();
+            }, SERVICE_MS);
+        } catch (RuntimeException e) {
+            note(mine, "no service: " + e);
+            fail();
+        }
     }
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
-            binding = false;
-            if (binder == null || !binder.pingBinder()) {
-                failed = true;
-                changed.run();
-                return;
-            }
-            ICallShell s = ICallShell.Stub.asInterface(binder);
-            new Thread(() -> {
-                try {
-                    prepared = s.prepare();
-                    shell = s;
-                    failed = false;
-                } catch (RemoteException | RuntimeException e) {
-                    failed = true;
-                    Log.w("PaigrCalls", "the helper didn't answer: " + e);
-                }
-                main.post(changed);
-            }, "call-helper").start();
+            if (!SERVICE.equals(how)) return;
+            if (binder == null || !binder.pingBinder()) fail();
+            else here(binder);
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
-            shell = null;
-            binding = false;
-            changed.run();
-            main.postDelayed(CallHelper.this::connect, 2_000);
+            // watched already (here)
         }
     };
+
+    // ------------------------------------------------------------------ either way
+
+    private void fail() {
+        binding = false;
+        failed = true;
+        Log.w("PaigrCalls", "no helper: " + said);
+        changed.run();
+        later(AGAIN_MS);
+    }
+
+    /** Starts one later, unless something else did by then. */
+    private void later(long ms) {
+        int n = start;
+        main.postDelayed(() -> {
+            if (n == start) connect();
+        }, ms);
+    }
+
+    private void here(IBinder binder) {
+        int n = start;
+        cameAt = SystemClock.elapsedRealtime();
+        ICallShell s = ICallShell.Stub.asInterface(binder);
+        try {
+            binder.linkToDeath(() -> main.post(() -> gone(n)), 0);
+        } catch (RemoteException e) {
+            gone(n);
+            return;
+        }
+        new Thread(() -> {
+            String done;
+            try {
+                done = s.prepare();
+            } catch (RemoteException | RuntimeException e) {
+                note(n, "it didn't answer: " + e);
+                main.post(() -> {
+                    if (n == start) fail();
+                });
+                return;
+            }
+            main.post(() -> {
+                if (n != start) return;
+                prepared = done;
+                shell = s;
+                binding = failed = false;
+                changed.run();
+            });
+        }, "call-helper-prepare").start();
+        main.postDelayed(() -> {
+            if (n != start || shell != null || !binding) return;
+            note(n, "it came, and then did nothing");
+            fail();
+        }, PREPARE_MS);
+    }
+
+    /** The helper ended by itself: another one, as long as Shizuku is there to run it. One that keeps ending gets longer waits. */
+    private void gone(int n) {
+        if (n != start) return;
+        start++;
+        shell = null;
+        binding = false;
+        falls = SystemClock.elapsedRealtime() - cameAt > 60_000 ? 0 : Math.min(falls + 1, 8);
+        changed.run();
+        later(1_000L << falls);
+    }
 
     // ------------------------------------------------------------------ what it's for
 
@@ -232,5 +399,10 @@ final class CallHelper implements CallSound.Helper {
 
     String prepared() {
         return prepared;
+    }
+
+    /** How the helper was started, and what came of it when it wasn't: for the report. */
+    String story() {
+        return how + (shell != null || said.isEmpty() ? "" : "\nit said: " + said);
     }
 }

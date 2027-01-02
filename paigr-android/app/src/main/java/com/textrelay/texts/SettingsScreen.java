@@ -333,7 +333,7 @@ final class SettingsScreen extends Screen {
         boolean on = a.prefs.phoneApp(), enabled = on && c.phone.enabled();
         phoneBox.setVisibility(used && c.phone.possible() ? View.VISIBLE : View.GONE);
         ui.select(phoneApp, on ? "on" : "off");
-        phoneSub.setText(!on ? (PhoneApp.hangUpKey() ? "This phone's hang-up key only works with calls in its Phone app. Turn this on and calls ring there instead of here, and the Phone app can call through Paigr."
+        phoneSub.setText(!on ? (PhoneApp.hangUpKey(a) ? "This phone's hang-up key only works with calls in its Phone app. Turn this on and calls ring there instead of here, and the Phone app can call through Paigr."
                 : "Calls ring in the Phone app instead of here, with this phone's own answer and hang-up keys, and the Phone app can call through Paigr.")
                 : enabled ? "Calls ring in the Phone app. To call from it, pick Paigr when it asks which account to use. After a restart, open Paigr once so it may use the microphone."
                 : "One more step: Android wants to hear it from you.");

@@ -405,6 +405,57 @@ public class RelayTest {
         assertEquals("sms", report.getString("via"));
     }
 
+    /** Sends a text that goes by SMS, with the word Android has for it afterwards, and gives back the report. */
+    private JSONObject smsReport(String key, Intent word) throws Exception {
+        long now = System.currentTimeMillis();
+        shadowOf(app).grantPermissions(android.Manifest.permission.SEND_SMS);
+        Person alice = new Person.Builder().setName("Alice").setKey("alice").setUri("tel:+18015550144").build();
+        relay.onNotification(conversation(key, "Alice", false, "REPLY_" + key, new Notification.MessagingStyle.Message("hey " + key, now, alice)));
+        relay.drain();
+        java.util.List<JSONObject> ingested = server.calls("/api/relay/ingest");
+        String conv = ingested.get(ingested.size() - 1).getJSONArray("items").getJSONObject(0).getString("conv");
+        Relay.reset();
+        relay = Relay.get(app);
+        Relay.smsWaitMs = 10_000;
+        server.pendingOutbox.add(new JSONObject().put("id", "m:5:" + key).put("conv", conv).put("text", "see you").put("ts", 1));
+        org.robolectric.shadows.ShadowSmsManager sms = shadowOf(android.telephony.SmsManager.getDefault());
+        org.robolectric.shadows.ShadowSmsManager.TextMultipartParams before = sms.getLastSentMultipartTextMessageParams();
+        Thread sending = new Thread(() -> {
+            try {
+                relay.processOutbox(relay.hedy());
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }, "test-send");
+        sending.start();
+        long until = System.currentTimeMillis() + 10_000;
+        while (sms.getLastSentMultipartTextMessageParams() == before && System.currentTimeMillis() < until) Thread.sleep(10);
+        Intent saved = shadowOf(sms.getLastSentMultipartTextMessageParams().getSentIntents().get(0)).getSavedIntent();
+        app.sendOrderedBroadcast(new Intent(saved.getAction()).setPackage(app.getPackageName()).putExtras(word), null, null, null,
+                android.app.Activity.RESULT_OK, null, null);
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        sending.join(10_000);
+        assertFalse(sending.isAlive());
+        java.util.List<JSONObject> reports = server.calls("/api/relay/outbox/result");
+        return reports.get(reports.size() - 1);
+    }
+
+    @Test
+    public void aTextMessagesTookOverIsReportedAsRcs() throws Exception {
+        Intent androids = new Intent().putExtra("format", "3gpp").putExtra("ims", true), messages = new Intent();
+        Upgrade.sdk = 37;
+        try {
+            JSONObject taken = smsReport("c51", messages);
+            assertEquals("sent", taken.getString("status"));
+            assertEquals("Messages sent it, and the word says nothing", "rcs", taken.getString("via"));
+            assertEquals("the radio sent it", "sms", smsReport("c52", androids).getString("via"));
+            Upgrade.sdk = 35;
+            assertEquals("before Android 17 nobody takes one over", "sms", smsReport("c53", messages).getString("via"));
+        } finally {
+            Upgrade.sdk = android.os.Build.VERSION.SDK_INT;
+        }
+    }
+
     @Test
     public void unreadableAttachmentsStillTellTheInboxWhatTheyWere() throws Exception {
         long now = System.currentTimeMillis();

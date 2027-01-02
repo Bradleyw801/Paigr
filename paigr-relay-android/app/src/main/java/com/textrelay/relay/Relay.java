@@ -1016,7 +1016,7 @@ final class Relay {
         final String code;    // why not (NotSent): a private inbox gets only this
         final String error;   // the same in words, for the first version's inbox
         final boolean canReply;
-        final String via;   // "rcs" through Messages' own reply, "sms" straight from this device
+        final String via;   // "rcs" through Messages' own reply, or when Messages took it over (Upgrade); "sms", "mms" from this device
 
         SendResult(boolean sent, String code, boolean canReply, String via) {
             this.sent = sent;
@@ -1117,9 +1117,9 @@ final class Relay {
     private volatile String sendingId;
 
     /** A reply reported failed went out after all (the carrier's late answer): the inbox hears so. */
-    private void correctReport(String id, String conv) {
+    private void correctReport(String id, String conv, String via) {
         try {
-            hedy().outboxResult(Json.obj("id", id, "status", "sent", "canReply", replyHandles.containsKey(conv), "via", "mms"));
+            hedy().outboxResult(Json.obj("id", id, "status", "sent", "canReply", replyHandles.containsKey(conv), "via", via));
         } catch (IOException | RuntimeException e) {
             Log.w(TAG, "late MMS result not reported: " + e.getMessage());
         }
@@ -1201,12 +1201,12 @@ final class Relay {
             Mms.Part part = Mms.fit(bytes, mime, text, Mms.limits(sms));
             if (part == null) return new SendResult(false, NotSent.TOO_BIG, canReply, "mms");
             String id = sendingId;
-            Mms.Outcome outcome = Mms.send(context, sms, Mms.sendRequest(numbers, part, text), sent -> {
+            Mms.Outcome outcome = Mms.send(context, sms, Mms.sendRequest(numbers, part, text), late -> {
                 // The carrier answered after the wait: the reply was reported failed, and went after all.
-                if (sent && id != null) background("mms-late", () -> correctReport(id, conv));
+                if (late.sent && id != null) background("mms-late", () -> correctReport(id, conv, late.via()));
             });
             if (!outcome.sent) Mms.log("MMS not sent: " + Mms.describe(outcome));
-            return outcome.sent ? new SendResult(true, null, canReply, "mms") : new SendResult(false, NotSent.MMS_FAILED, canReply, "mms");
+            return outcome.sent ? new SendResult(true, null, canReply, outcome.via()) : new SendResult(false, NotSent.MMS_FAILED, canReply, "mms");
         } catch (IOException | RuntimeException e) {
             Log.w(TAG, "MMS failed", e);   // the details stay on this phone
             return new SendResult(false, NotSent.MMS_FAILED, canReply, "mms");
@@ -1252,11 +1252,13 @@ final class Relay {
             String action = ACTION_SMS_SENT + "." + n;
             java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(parts.size());
             int[] error = { android.app.Activity.RESULT_OK };
+            boolean[] upgraded = { false };
             android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
                 @Override
                 public void onReceive(Context c, Intent i) {
                     int code = getResultCode();
                     if (code != android.app.Activity.RESULT_OK && error[0] == android.app.Activity.RESULT_OK) error[0] = code;
+                    upgraded[0] = code == android.app.Activity.RESULT_OK && Upgrade.text(i);
                     done.countDown();
                 }
             };
@@ -1267,7 +1269,7 @@ final class Relay {
                 ArrayList<PendingIntent> sentIntents = new ArrayList<>();
                 for (int part = 0; part < parts.size(); part++) {
                     Intent sent = new Intent(action).setPackage(context.getPackageName()).putExtra("part", part);
-                    sentIntents.add(PendingIntent.getBroadcast(context, n * 16 + part, sent, PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE));
+                    sentIntents.add(PendingIntent.getBroadcast(context, n * 16 + part, sent, Upgrade.flags()));
                 }
                 sms.sendMultipartTextMessage(number, null, parts, sentIntents, null);
                 done.await(smsWaitMs, TimeUnit.MILLISECONDS);
@@ -1284,7 +1286,7 @@ final class Relay {
                     // already gone
                 }
             }
-            return new SendResult(true, null, false, "sms");
+            return new SendResult(true, null, false, upgraded[0] ? "rcs" : "sms");
         } catch (RuntimeException e) {
             Log.w(TAG, "SMS fallback failed", e);   // the details stay on this phone
             return new SendResult(false, NotSent.SMS_FAILED, false, "sms");

@@ -297,7 +297,7 @@ final class CallsScreen extends Screen {
             say = "One more step for calls in the Phone app: turn Paigr on in Android's list.";
             act = "Open";
             then = () -> a.tryStart(PhoneApp.settings());
-        } else if (!a.prefs.phoneApp() && calls.phone.possible() && PhoneApp.hangUpKey() && !a.prefs.phoneAppDeclined()) {
+        } else if (!a.prefs.phoneApp() && calls.phone.possible() && PhoneApp.hangUpKey(a) && !a.prefs.phoneAppDeclined()) {
             say = "This phone's hang-up key only works with calls in its Phone app.";
             act = "Use it";
             then = () -> {

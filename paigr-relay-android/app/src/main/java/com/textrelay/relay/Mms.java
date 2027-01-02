@@ -320,16 +320,27 @@ final class Mms {
     static final class Outcome {
         final boolean sent;
         final int error;
+        /** Messages took it over and sent it as RCS (Upgrade). */
+        final boolean upgraded;
 
         Outcome(boolean sent, int error) {
+            this(sent, error, false);
+        }
+
+        Outcome(boolean sent, int error, boolean upgraded) {
             this.sent = sent;
             this.error = error;
+            this.upgraded = upgraded;
+        }
+
+        String via() {
+            return upgraded ? "rcs" : "mms";
         }
     }
 
     /** Told when the carrier's answer comes after the wait was over: the message was reported failed, and went after all. */
     interface Late {
-        void answered(boolean sent);
+        void answered(Outcome late);
     }
 
     /** How long after the wait a late answer is still listened for. */
@@ -351,11 +362,13 @@ final class Mms {
         Uri uri = Files.uriFor(context, f);
         CountDownLatch done = new CountDownLatch(1);
         int[] result = { Integer.MIN_VALUE };
+        boolean[] upgraded = { false };
         boolean[] waited = { false };   // the wait is over: an answer now is late
         String action = ACTION_SENT + "." + n;
         BroadcastReceiver r = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent i) {
+                upgraded[0] = Upgrade.file(i);
                 result[0] = getResultCode();
                 boolean isLate;
                 synchronized (waited) {
@@ -364,7 +377,7 @@ final class Mms {
                 done.countDown();
                 if (isLate) {
                     unregister(context, this);
-                    if (late != null) late.answered(result[0] == Activity.RESULT_OK);
+                    if (late != null) late.answered(new Outcome(result[0] == Activity.RESULT_OK, result[0], upgraded[0]));
                 }
             }
         };
@@ -374,12 +387,12 @@ final class Mms {
         boolean answered = false;
         try {
             Intent sentIntent = new Intent(action).setPackage(context.getPackageName());
-            PendingIntent sent = PendingIntent.getBroadcast(context, n, sentIntent, PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
+            PendingIntent sent = PendingIntent.getBroadcast(context, n, sentIntent, Upgrade.flags());
             sms.sendMultimediaMessage(context, uri, null, null, sent);
             answered = done.await(SEND_WAIT_MS, TimeUnit.MILLISECONDS);
             if (!answered) return new Outcome(false, 0);
             int code = result[0];
-            return new Outcome(code == Activity.RESULT_OK, code);
+            return new Outcome(code == Activity.RESULT_OK, code, upgraded[0]);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             answered = true;

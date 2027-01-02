@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.telecom.PhoneAccount;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
@@ -64,12 +65,22 @@ final class PhoneApp {
 
     /**
      * Whether this phone has a hang-up key of its own. Android keeps that key from every app: it ends the Phone app's
-     * calls, and during anyone else's it only puts the phone to sleep.
+     * calls, and during anyone else's it puts the phone to sleep, or does nothing. On some keypad phones it's the power
+     * key, set to end calls, beside a real call key.
      */
-    static boolean hangUpKey() {
+    static boolean hangUpKey(Context c) {
         if (hangUpKeyForTests != null) return hangUpKeyForTests;
         try {
-            return KeyCharacterMap.deviceHasKey(KeyEvent.KEYCODE_ENDCALL);
+            return KeyCharacterMap.deviceHasKey(KeyEvent.KEYCODE_ENDCALL) || KeyCharacterMap.deviceHasKey(KeyEvent.KEYCODE_CALL) && powerEnds(c);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Whether the power key ends calls: on most phones a setting under accessibility, off until somebody wants it. */
+    static boolean powerEnds(Context c) {
+        try {
+            return Settings.Secure.getInt(c.getContentResolver(), "incall_power_button_behavior", 1) == 2;
         } catch (RuntimeException e) {
             return false;
         }
@@ -135,7 +146,7 @@ final class PhoneApp {
 
     String about() {
         return (!possible() ? "none" : !calls.prefs.phoneApp() ? "off" : !permitted() ? "not permitted" : enabled() ? "on" : "not turned on in Android")
-                + (hangUpKey() ? ", this phone has a hang-up key" : "");
+                + (hangUpKey(calls.app) ? ", this phone has a hang-up key" : "");
     }
 
     // ------------------------------------------------------------------ calls, to the Phone app

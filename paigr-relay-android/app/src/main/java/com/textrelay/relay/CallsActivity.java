@@ -196,7 +196,7 @@ public class CallsActivity extends Activity {
             case CallHelper.STOPPED: return new String[] { "Start Shizuku", "Open it and follow its steps for wireless debugging, then come back. If Android asks about this network, choose \"Always allow\".", "Open" };
             case CallHelper.ASKING: return new String[] { "Allow it in Shizuku", "Choose \"Allow all the time\"", "Allow" };
             case CallHelper.OLD: return new String[] { "Update Shizuku", "This version is too old", "Open" };
-            case CallHelper.FAILED: return new String[] { "The helper didn't start", "Tap to try again. If it keeps failing, try another version of Shizuku.", "Retry" };
+            case CallHelper.FAILED: return new String[] { "The helper didn't start", "Tap to try again. If it keeps failing, Copy a report below says why.", "Retry" };
             case CallHelper.STARTING: return new String[] { "Starting", "One moment", "" };
             default: return new String[] { "Off", "", "" };
         }

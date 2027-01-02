@@ -84,6 +84,7 @@ public class CallsAppTest {
         Inbox.resetForTests();
         MainActivity.androidIdForTests = null;
         PhoneApp.hangUpKeyForTests = null;
+        android.provider.Settings.Secure.putInt(app.getContentResolver(), "incall_power_button_behavior", 1);
         if (server != null) server.close();
     }
 
@@ -286,8 +287,10 @@ public class CallsAppTest {
     public void aPhoneWithAHangUpKeyHangsUpWhenItsPutToSleep() throws Exception {
         open();
         Calls calls = Calls.get(app);
-        for (boolean key : new boolean[] { false, true }) {
-            PhoneApp.hangUpKeyForTests = key;
+        for (String phone : new String[] { "plain", "with the key", "whose power key ends calls" }) {
+            PhoneApp.hangUpKeyForTests = phone.equals("with the key");
+            android.provider.Settings.Secure.putInt(app.getContentResolver(), "incall_power_button_behavior", phone.startsWith("whose") ? 2 : 1);
+            boolean key = !phone.equals("plain");
             String call = Wire.newCall();
             relaySays(call, Wire.obj("t", "ring", "num", "8015550177", "ts", System.currentTimeMillis()), true);
             waitFor("the ring", () -> calls.state().phase == Handset.Phase.RINGING);
@@ -295,6 +298,7 @@ public class CallsAppTest {
             org.robolectric.android.controller.ActivityController<CallActivity> c = Robolectric.buildActivity(CallActivity.class).setup();
             sleeps(c, true);
             assertEquals("asleep it still rings for whoever calls", Handset.Phase.RINGING, calls.state().phase);
+            assertEquals("a power key keeps it quiet here, a closed phone doesn't", phone.equals("with the key"), calls.ringer.ringing());
 
             shadowOf(app.getSystemService(android.os.PowerManager.class)).turnScreenOn(true);
             c = Robolectric.buildActivity(CallActivity.class).setup();

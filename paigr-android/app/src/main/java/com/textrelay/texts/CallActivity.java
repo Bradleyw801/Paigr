@@ -81,9 +81,9 @@ public class CallActivity extends Activity implements Calls.Listener {
     /** What waits for the microphone: an answer, or a call to make. */
     private Intent waiting;
     private PowerManager.WakeLock near;
-    /** Since when this screen has been up and lit, and whether the phone has a hang-up key (asleep). */
+    /** Since when this screen has been up and lit; whether the phone has a hang-up key, and whether putting it to sleep ends a call (asleep). */
     private long lit;
-    private boolean hangUpKey;
+    private boolean hangUpKey, sleepEnds;
     private int noteSeen;
 
     // ------------------------------------------------------------------ ways in
@@ -608,7 +608,7 @@ public class CallActivity extends Activity implements Calls.Listener {
         setVolumeControlStream(rings ? AudioManager.STREAM_RING : AudioManager.STREAM_VOICE_CALL);
         // Over a lock screen Android turns the screen off again after a few seconds: not while it rings. Nor during a call
         // on a phone with a hang-up key, where a screen that goes dark is that key (asleep).
-        if (rings || s.inCall() && hangUpKey && !calls.shownElsewhere()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (rings || s.inCall() && sleepEnds && !calls.shownElsewhere()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         nearEar(s.inCall() && r == CallAudio.Route.EARPIECE && !calls.shownElsewhere());
     }
@@ -795,7 +795,8 @@ public class CallActivity extends Activity implements Calls.Listener {
     @Override
     protected void onStart() {
         super.onStart();
-        hangUpKey = PhoneApp.hangUpKey();   // each time: a keypad can be put on a phone
+        hangUpKey = PhoneApp.hangUpKey(this);   // each time: a keypad can be put on a phone
+        sleepEnds = hangUpKey || PhoneApp.powerEnds(this);
         if (state.busy() || last != null) render();
     }
 
@@ -817,15 +818,16 @@ public class CallActivity extends Activity implements Calls.Listener {
     /**
      * Somebody put the phone to sleep with this screen up. During a call, on a phone with a hang-up key, it was that key
      * (Android shows it to no app) or the phone was closed, and both hang up: a call left open there would go on
-     * listening to the room. With a headset on, the call stays in it. While it rings, the power key means quiet; a phone
-     * with a hang-up key may just be closed, and goes on ringing.
+     * listening to the room. So does the power key where Android is set to have it end calls. With a headset on, the
+     * call stays in it. While it rings, the power key means quiet; a phone with a hang-up key may just be closed, and
+     * goes on ringing.
      */
     private void asleep() {
         if (calls.shownElsewhere()) return;
         CallAudio.Route r = calls.audio.route();
         if (state.phase == Handset.Phase.RINGING) {
             if (!hangUpKey) calls.silence();
-        } else if (state.inCall() && hangUpKey && r != CallAudio.Route.HEADSET && r != CallAudio.Route.BLUETOOTH) calls.hangUpAsleep();
+        } else if (state.inCall() && sleepEnds && r != CallAudio.Route.HEADSET && r != CallAudio.Route.BLUETOOTH) calls.hangUpAsleep();
     }
 
     @Override

@@ -516,7 +516,7 @@ final class CallDesk implements Switchboard.Line, CallAir.Book {
     /** Everything about how calls are set up here, for whoever has to find out why they don't work. No numbers, no names. */
     String report() {
         return "calls: " + state() + "\nsound: " + sound.state() + " way " + prefs.soundWay() + (sound.problem.isEmpty() ? "" : " (" + sound.problem + ")")
-                + "\nhelper: " + helper.state() + " " + helper.about() + (exec.trouble().isEmpty() ? "" : "\ntrouble: " + exec.trouble()) + "\nsims: " + sims().size() + "\nphone: " + Build.MANUFACTURER + " "
+                + "\nhelper: " + helper.state() + " " + helper.about() + " " + helper.story() + (exec.trouble().isEmpty() ? "" : "\ntrouble: " + exec.trouble()) + "\nsims: " + sims().size() + "\nphone: " + Build.MANUFACTURER + " "
                 + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\n" + helper.prepared() + exec.story();
     }
 

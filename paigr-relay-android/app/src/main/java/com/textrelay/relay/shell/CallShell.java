@@ -15,8 +15,8 @@ import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Paigr Relay's helper, run by Shizuku as Android's shell user in a process of its own (ICallShell says what for). It
- * ends when Paigr Relay does.
+ * Paigr Relay's helper, run by Shizuku as Android's shell user in a process of its own (ICallShell says what for,
+ * ShellMain how it starts). It ends when Paigr Relay does.
  */
 public final class CallShell extends ICallShell.Stub {
     static final String TAG = "PaigrCallShell";
@@ -26,8 +26,7 @@ public final class CallShell extends ICallShell.Stub {
     private CallTap tap;
     private String last = "";
 
-    /** Shizuku makes the helper with this. */
-    @SuppressWarnings("unused")
+    /** Made by ShellMain, or by Shizuku when it starts the helper its own way. */
     public CallShell(Context app) {
         if (Os.getuid() == 0) {
             // Shizuku started with root: the audio service knows the shell user, and no app by root's number.

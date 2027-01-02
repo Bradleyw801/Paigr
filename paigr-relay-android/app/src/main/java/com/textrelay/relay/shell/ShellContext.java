@@ -12,9 +12,11 @@ import android.app.Instrumentation;
 import android.content.AttributionSource;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.pm.ApplicationInfo;
 import android.os.Process;
 import android.util.Log;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
@@ -37,6 +39,7 @@ final class ShellContext extends ContextWrapper {
         try {
             Class<?> type = Class.forName("android.app.ActivityThread");
             thread = type.getMethod("currentActivityThread").invoke(null);
+            if (thread == null) thread = thread(type);
             Method get = type.getDeclaredMethod("getSystemContext");
             get.setAccessible(true);
             system = (Context) get.invoke(thread);
@@ -53,6 +56,46 @@ final class ShellContext extends ContextWrapper {
             Log.w(CallShell.TAG, "the process keeps its own name: " + e);
         }
         return context;
+    }
+
+    /** A process started as a command has none of what Android's classes take for granted in an app: this much is enough. */
+    private static Object thread(Class<?> type) throws ReflectiveOperationException {
+        Object thread = make(type);
+        set(type, null, "sCurrentActivityThread", thread);
+        set(type, thread, "mSystemThread", true);
+        try {
+            Class<?> configurations = Class.forName("android.app.ConfigurationController");
+            Constructor<?> c = configurations.getDeclaredConstructor(Class.forName("android.app.ActivityThreadInternal"));
+            c.setAccessible(true);
+            set(type, thread, "mConfigurationController", c.newInstance(thread));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Log.w(CallShell.TAG, "no configuration: " + e);   // only some phones ask for it
+        }
+        try {
+            ApplicationInfo shell = new ApplicationInfo();
+            shell.packageName = shell.processName = PACKAGE;
+            shell.uid = Process.SHELL_UID;
+            Class<?> binding = Class.forName("android.app.ActivityThread$AppBindData");
+            Object bound = make(binding);
+            set(binding, bound, "appInfo", shell);
+            set(binding, bound, "processName", PACKAGE);
+            set(type, thread, "mBoundApplication", bound);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Log.w(CallShell.TAG, "the process has no name: " + e);
+        }
+        return thread;
+    }
+
+    private static Object make(Class<?> type) throws ReflectiveOperationException {
+        Constructor<?> c = type.getDeclaredConstructor();
+        c.setAccessible(true);
+        return c.newInstance();
+    }
+
+    private static void set(Class<?> type, Object on, String field, Object value) throws ReflectiveOperationException {
+        Field f = type.getDeclaredField(field);
+        f.setAccessible(true);
+        f.set(on, value);
     }
 
     @Override
